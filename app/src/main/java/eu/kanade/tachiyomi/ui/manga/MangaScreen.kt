@@ -3,6 +3,7 @@ package eu.kanade.tachiyomi.ui.manga
 import android.content.Context
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -10,6 +11,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
@@ -114,6 +116,9 @@ class MangaScreen(
             }
 
         val state by viewModel.state.collectAsStateWithLifecycle()
+        // SY -->
+        val recommendationPreview by viewModel.recommendationPreview.collectAsStateWithLifecycle()
+        // SY <--
 
         if (state is MangaViewModel.State.Loading) {
             LoadingScreen()
@@ -148,105 +153,121 @@ class MangaScreen(
         }
         // SY <--
 
-        MangaScreen(
-            state = successState,
-            snackbarHostState = viewModel.snackbarHostState,
-            nextUpdate = successState.manga.expectedNextUpdate,
-            isTabletUi = isTabletUi(),
-            chapterSwipeStartAction = viewModel.chapterSwipeStartAction,
-            chapterSwipeEndAction = viewModel.chapterSwipeEndAction,
-            navigateUp = navigator::pop,
-            onChapterClicked = { openChapter(context, it) },
-            onDownloadChapter = viewModel::runChapterDownloadActions.takeIf { !successState.source.isLocalOrStub() },
-            downloadProgressProvider = viewModel::getDownloadProgress,
-            onAddToLibraryClicked = {
-                if (successState.manga.favorite) {
-                    viewModel.showRemoveFromLibraryDialog()
-                } else {
-                    viewModel.toggleFavorite()
-                }
-                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-            },
-            // SY -->
-            onWebViewClicked = {
-                if (successState.mergedData == null) {
-                    openMangaInWebView(
-                        navigator,
+        // SY -->
+
+        Box {
+            // SY <--
+            MangaScreen(
+                state = successState,
+                snackbarHostState = viewModel.snackbarHostState,
+                nextUpdate = successState.manga.expectedNextUpdate,
+                isTabletUi = isTabletUi(),
+                chapterSwipeStartAction = viewModel.chapterSwipeStartAction,
+                chapterSwipeEndAction = viewModel.chapterSwipeEndAction,
+                navigateUp = navigator::pop,
+                onChapterClicked = { openChapter(context, it) },
+                onDownloadChapter = viewModel::runChapterDownloadActions.takeIf { !successState.source.isLocalOrStub() },
+                downloadProgressProvider = viewModel::getDownloadProgress,
+                onAddToLibraryClicked = {
+                    if (successState.manga.favorite) {
+                        viewModel.showRemoveFromLibraryDialog()
+                    } else {
+                        viewModel.toggleFavorite()
+                    }
+                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                },
+                // SY -->
+                onWebViewClicked = {
+                    if (successState.mergedData == null) {
+                        openMangaInWebView(
+                            navigator,
+                            viewModel.manga,
+                            viewModel.source,
+                        )
+                    } else {
+                        scope.launch(Dispatchers.IO) {
+                            openMergedMangaWebview(
+                                context,
+                                navigator,
+                                successState.mergedData,
+                            )
+                        }
+                        Unit
+                    }
+                }.takeIf { isHttpSource },
+                // SY <--
+                onWebViewLongClicked = {
+                    copyMangaUrl(
+                        context,
                         viewModel.manga,
                         viewModel.source,
                     )
-                } else {
-                    scope.launch(Dispatchers.IO) {
-                        openMergedMangaWebview(
-                            context,
-                            navigator,
-                            successState.mergedData,
-                        )
+                }.takeIf { isHttpSource },
+                onTrackingClicked = {
+                    if (!successState.hasLoggedInTrackers) {
+                        navigator.push(SettingsScreen(SettingsScreen.Destination.Tracking))
+                    } else {
+                        viewModel.showTrackDialog()
                     }
-                    Unit
-                }
-            }.takeIf { isHttpSource },
-            // SY <--
-            onWebViewLongClicked = {
-                copyMangaUrl(
-                    context,
-                    viewModel.manga,
-                    viewModel.source,
-                )
-            }.takeIf { isHttpSource },
-            onTrackingClicked = {
-                if (!successState.hasLoggedInTrackers) {
-                    navigator.push(SettingsScreen(SettingsScreen.Destination.Tracking))
-                } else {
-                    viewModel.showTrackDialog()
-                }
-            },
-            onTagSearch = { scope.launch { performGenreSearch(navigator, it, viewModel.source!!) } },
-            onFilterButtonClicked = viewModel::showSettingsDialog,
-            onRefresh = viewModel::fetchAllFromSource,
-            onContinueReading = { continueReading(context, viewModel.getNextUnreadChapter()) },
-            onSearch = { query, global -> scope.launch { performSearch(navigator, query, global) } },
-            onCoverClicked = viewModel::showCoverDialog,
-            onShareClicked = { shareManga(context, viewModel.manga, viewModel.source) }.takeIf { isHttpSource },
-            onDownloadActionClicked = viewModel::runDownloadAction.takeIf { !successState.source.isLocalOrStub() },
-            onEditCategoryClicked = viewModel::showChangeCategoryDialog.takeIf { successState.manga.favorite },
-            onEditFetchIntervalClicked = viewModel::showSetFetchIntervalDialog.takeIf {
-                successState.manga.favorite
-            },
+                },
+                onTagSearch = { scope.launch { performGenreSearch(navigator, it, viewModel.source!!) } },
+                onFilterButtonClicked = viewModel::showSettingsDialog,
+                onRefresh = viewModel::fetchAllFromSource,
+                onContinueReading = { continueReading(context, viewModel.getNextUnreadChapter()) },
+                onSearch = { query, global -> scope.launch { performSearch(navigator, query, global) } },
+                onCoverClicked = viewModel::showCoverDialog,
+                onShareClicked = { shareManga(context, viewModel.manga, viewModel.source) }.takeIf { isHttpSource },
+                onDownloadActionClicked = viewModel::runDownloadAction.takeIf { !successState.source.isLocalOrStub() },
+                onEditCategoryClicked = viewModel::showChangeCategoryDialog.takeIf { successState.manga.favorite },
+                onEditFetchIntervalClicked = viewModel::showSetFetchIntervalDialog.takeIf {
+                    successState.manga.favorite
+                },
+                // SY -->
+                previewsRowCount = successState.previewsRowCount,
+                // SY <--
+                onMigrateClicked = {
+                    navigator.push(MigrationConfigScreen(successState.manga.id))
+                }.takeIf {
+                    successState.manga.favorite /* SY --> */ && successState.manga.source != MERGED_SOURCE_ID /* SY <-- */
+                },
+                onEditNotesClicked = { navigator.push(MangaNotesScreen(manga = successState.manga)) },
+                // SY -->
+                onMetadataViewerClicked = { openMetadataViewer(navigator, successState.manga) },
+                onEditInfoClicked = viewModel::showEditMangaInfoDialog,
+                onRecommendClicked = {
+                    openRecommends(navigator, viewModel.source?.getMainSource(), successState.manga)
+                },
+                onMergedSettingsClicked = viewModel::showEditMergedSettingsDialog,
+                onMergeClicked = { openSmartSearch(navigator, successState.manga) },
+                onMergeWithAnotherClicked = {
+                    mergeWithAnother(scope, navigator, context, successState.manga, viewModel::smartSearchMerge)
+                },
+                onOpenPagePreview = {
+                    openPagePreview(context, successState.chapters.minByOrNull { it.chapter.sourceOrder }?.chapter, it)
+                },
+                onMorePreviewsClicked = { openMorePagePreviews(navigator, successState.manga) },
+                recommendationPreviewState = recommendationPreview,
+                onRelatedMangaClicked = {
+                    if (it.source == -1L) {
+                        navigator.push(SourcesScreen(SourcesScreen.SmartSearchConfig(it.ogTitle)))
+                    } else {
+                        navigator.push(MangaScreen(it.id, true))
+                    }
+                },
+                onOpenSuggestions = { openRecommends(navigator, viewModel.source?.getMainSource(), successState.manga) },
+                // SY <--
+                onMultiBookmarkClicked = viewModel::bookmarkChapters,
+                onMultiMarkAsReadClicked = viewModel::markChaptersRead,
+                onMarkPreviousAsReadClicked = viewModel::markPreviousChapterRead,
+                onMultiDeleteClicked = viewModel::showDeleteChapterDialog,
+                onChapterSwipe = viewModel::chapterSwipe,
+                onChapterSelected = viewModel::toggleSelection,
+                onAllChapterSelected = viewModel::toggleAllSelection,
+                onInvertSelection = viewModel::invertSelection,
+            )
+
             // SY -->
-            previewsRowCount = successState.previewsRowCount,
-            // SY <--
-            onMigrateClicked = {
-                navigator.push(MigrationConfigScreen(successState.manga.id))
-            }.takeIf {
-                successState.manga.favorite /* SY --> */ && successState.manga.source != MERGED_SOURCE_ID /* SY <-- */
-            },
-            onEditNotesClicked = { navigator.push(MangaNotesScreen(manga = successState.manga)) },
-            // SY -->
-            onMetadataViewerClicked = { openMetadataViewer(navigator, successState.manga) },
-            onEditInfoClicked = viewModel::showEditMangaInfoDialog,
-            onRecommendClicked = {
-                openRecommends(navigator, viewModel.source?.getMainSource(), successState.manga)
-            },
-            onMergedSettingsClicked = viewModel::showEditMergedSettingsDialog,
-            onMergeClicked = { openSmartSearch(navigator, successState.manga) },
-            onMergeWithAnotherClicked = {
-                mergeWithAnother(scope, navigator, context, successState.manga, viewModel::smartSearchMerge)
-            },
-            onOpenPagePreview = {
-                openPagePreview(context, successState.chapters.minByOrNull { it.chapter.sourceOrder }?.chapter, it)
-            },
-            onMorePreviewsClicked = { openMorePagePreviews(navigator, successState.manga) },
-            // SY <--
-            onMultiBookmarkClicked = viewModel::bookmarkChapters,
-            onMultiMarkAsReadClicked = viewModel::markChaptersRead,
-            onMarkPreviousAsReadClicked = viewModel::markPreviousChapterRead,
-            onMultiDeleteClicked = viewModel::showDeleteChapterDialog,
-            onChapterSwipe = viewModel::chapterSwipe,
-            onChapterSelected = viewModel::toggleSelection,
-            onAllChapterSelected = viewModel::toggleAllSelection,
-            onInvertSelection = viewModel::invertSelection,
-        )
+        }
 
         var showScanlatorsDialog by remember { mutableStateOf(false) }
 

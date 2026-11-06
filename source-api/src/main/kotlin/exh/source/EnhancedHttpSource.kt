@@ -304,6 +304,18 @@ class EnhancedHttpSource(
      */
     override fun getFilterList() = source().getFilterList()
 
+    // SY -->
+    // Ported from Komikku (extensions-lib 1.6 related-mangas API): forward to the ACTIVE
+    // source (delegate-sources preference aware) instead of the throwing base defaults.
+    override val supportsRelatedMangas: Boolean get() = source().supportsRelatedMangas
+
+    override val disableRelatedMangas: Boolean get() = source().disableRelatedMangas
+
+    override val disableRelatedMangasBySearch: Boolean get() = source().disableRelatedMangasBySearch
+
+    override suspend fun fetchRelatedMangaList(manga: SManga): List<SManga> = source().fetchRelatedMangaList(manga)
+    // SY <--
+
     fun source(): HttpSource {
         return if (delegateSourcePreferences.delegateSources.get()) {
             enhancedSource

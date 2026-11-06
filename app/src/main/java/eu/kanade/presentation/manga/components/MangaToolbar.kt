@@ -11,11 +11,13 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.unit.dp
+import cafe.adriel.voyager.navigator.LocalNavigator
 import eu.kanade.presentation.components.AppBar
 import eu.kanade.presentation.components.AppBarActions
 import eu.kanade.presentation.components.AppBarTitle
 import eu.kanade.presentation.components.DownloadDropdownMenu
 import eu.kanade.presentation.manga.DownloadAction
+import exh.recs.findRecommendationOriginScreen
 import mihon.icons.materialsymbols.MaterialSymbols
 import mihon.icons.materialsymbols.rounded.Download
 import mihon.icons.materialsymbols.rounded.FilterList
@@ -41,8 +43,10 @@ fun MangaToolbar(
     // SY -->
     onClickEditInfo: (() -> Unit)?,
     onClickRecommend: (() -> Unit)?,
+    onClickSuggestions: (() -> Unit)?,
     onClickMerge: (() -> Unit)?,
     onClickMergedSettings: (() -> Unit)?,
+    showHomeOnRecommendations: Boolean = false,
     // SY <--
 
     // For action mode
@@ -55,6 +59,20 @@ fun MangaToolbar(
     backgroundAlphaProvider: () -> Float,
     modifier: Modifier = Modifier,
 ) {
+    // SY -->
+    val navigator = LocalNavigator.current
+    val originScreen = remember(navigator?.items) {
+        navigator?.findRecommendationOriginScreen()
+    }
+    val showHome = showHomeOnRecommendations && originScreen != null
+    val onHomeClicked = {
+        if (originScreen != null) {
+            navigator?.popUntil { it == originScreen }
+        }
+        Unit
+    }
+    // SY <--
+
     val isActionMode = actionModeCounter > 0
     AppBar(
         titleContent = {
@@ -68,6 +86,9 @@ fun MangaToolbar(
         backgroundColor = MaterialTheme.colorScheme
             .surfaceColorAtElevation(3.dp)
             .copy(alpha = if (isActionMode) 1f else backgroundAlphaProvider()),
+        // SY -->
+        goHome = { onHomeClicked() }.takeIf { showHome },
+        // SY <--
         navigateUp = navigateUp,
         actions = {
             var downloadExpanded by remember { mutableStateOf(false) }
@@ -175,6 +196,14 @@ fun MangaToolbar(
                             AppBar.OverflowAction(
                                 title = stringResource(SYMR.strings.az_recommends),
                                 onClick = onClickRecommend,
+                            ),
+                        )
+                    }
+                    if (onClickSuggestions != null) {
+                        add(
+                            AppBar.OverflowAction(
+                                title = stringResource(SYMR.strings.pref_source_related_mangas),
+                                onClick = onClickSuggestions,
                             ),
                         )
                     }

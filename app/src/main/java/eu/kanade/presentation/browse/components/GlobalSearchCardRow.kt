@@ -41,7 +41,7 @@ fun GlobalSearchCardRow(
     ) {
         items(titles) {
             val title by getManga(it)
-            MangaItem(
+            MangaCardItem(
                 title = title.title,
                 cover = title.asMangaCover(),
                 isFavorite = title.favorite,
@@ -52,8 +52,9 @@ fun GlobalSearchCardRow(
     }
 }
 
+// SY -->
 @Composable
-private fun MangaItem(
+fun MangaCardItem(
     title: String,
     cover: MangaCover,
     isFavorite: Boolean,
@@ -74,6 +75,7 @@ private fun MangaItem(
         )
     }
 }
+// SY <--
 
 @Composable
 private fun EmptyResultItem() {

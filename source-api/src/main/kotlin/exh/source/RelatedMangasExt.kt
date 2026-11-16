@@ -58,12 +58,6 @@ suspend fun Source.getFlatRelatedMangaList(
             else -> break
         }
     }
-    logcat(LogPriority.DEBUG) {
-        "Suggestions[${parseSource.name}] (${parseSource::class.simpleName}): " +
-            "extensionParse=${parseSource.supportsRelatedMangas} " +
-            "disableRelated=${parseSource.disableRelatedMangas} " +
-            "disableSearch=${parseSource.disableRelatedMangasBySearch}"
-    }
     if (parseSource.disableRelatedMangas) return
 
     supervisorScope {

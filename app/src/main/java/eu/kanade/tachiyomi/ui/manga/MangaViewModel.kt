@@ -1073,9 +1073,6 @@ class MangaViewModel(
         val websiteProvider = recommendationPreferences.providers.get()
             .firstOrNull { it.id == RecommendationPreferences.PROVIDER_WEBSITE }
         if (websiteProvider?.enabled != true) {
-            logcat(LogPriority.INFO) {
-                "Suggestions: website provider is DISABLED -- skipping fetch for '${state.manga.title}'"
-            }
             setRelatedMangasFetchedStatus(true)
             return
         }
@@ -1083,9 +1080,6 @@ class MangaViewModel(
         // Cache hit: seed the collection instantly -- no network, no DB writes.
         val cached = recommendationCache.getWebsiteSuggestions(state.manga.id)
         if (cached != null && !forceRefresh) {
-            logcat(LogPriority.DEBUG) {
-                "Suggestions: cache hit for '${state.manga.title}' (${cached.size} entries)"
-            }
             if (relatedMangaCollection.value == null) {
                 relatedMangaCollection.value = listOf(RelatedManga.Success(keyword = "", mangaList = cached))
             }
@@ -1101,9 +1095,6 @@ class MangaViewModel(
         setRelatedMangasFetchedStatus(false)
         relatedMangasFetchJob = viewModelScope.launch(Dispatchers.IO) {
             val collected = mutableListOf<RelatedManga.Success>()
-            logcat(LogPriority.DEBUG) {
-                "Suggestions: fetching from '${state.source.name}' (id=${state.source.id}) for '${state.manga.title}'"
-            }
             try {
                 if (state.source !is StubSource) {
                     val keywordOptions = KeywordSearchOptions(
@@ -1127,8 +1118,6 @@ class MangaViewModel(
                             collection?.plus(relatedManga) ?: listOf(relatedManga)
                         }
                     }
-                } else {
-                    logcat(LogPriority.WARN) { "Suggestions: source '${state.source.name}' is a stub -- nothing to fetch" }
                 }
             } catch (e: Exception) {
                 logcat(LogPriority.ERROR, e)
@@ -1138,9 +1127,6 @@ class MangaViewModel(
                     if (suggestions.isNotEmpty()) {
                         recommendationCache.putWebsiteSuggestions(state.manga.id, suggestions)
                     }
-                }
-                logcat(LogPriority.DEBUG) {
-                    "Suggestions: done for '${state.manga.title}' -- ${collected.size} result batches"
                 }
                 setRelatedMangasFetchedStatus(true)
             }

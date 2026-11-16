@@ -399,22 +399,6 @@ abstract class DelegatedHttpSource(val delegate: HttpSource) : HttpSource() {
      */
     override fun getFilterList() = delegate.getFilterList()
 
-    // SY -->
-    // Ported from Komikku (extensions-lib 1.6 related-mangas API): the base-class defaults
-    // funnel into this class's throwing popularMangaParse, so the related-mangas surface must
-    // be forwarded to the delegate explicitly.
-    override val supportsRelatedMangas: Boolean get() = delegate.supportsRelatedMangas
-
-    override val disableRelatedMangas: Boolean get() = delegate.disableRelatedMangas
-
-    override val disableRelatedMangasBySearch: Boolean get() = delegate.disableRelatedMangasBySearch
-
-    override suspend fun fetchRelatedMangaList(manga: SManga): List<SManga> {
-        ensureDelegateCompatible()
-        return delegate.fetchRelatedMangaList(manga)
-    }
-    // SY <--
-
     protected open fun ensureDelegateCompatible() {
         if (versionId != delegate.versionId || lang != delegate.lang) {
             throw IncompatibleDelegateException(

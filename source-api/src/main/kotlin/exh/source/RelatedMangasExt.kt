@@ -4,18 +4,21 @@ import eu.kanade.tachiyomi.source.Source
 import eu.kanade.tachiyomi.source.model.FilterList
 import eu.kanade.tachiyomi.source.model.SManga
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.supervisorScope
-import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
+import kotlinx.coroutines.withTimeoutOrNull
 import logcat.LogPriority
 import tachiyomi.core.common.util.QuerySanitizer.sanitize
 import tachiyomi.core.common.util.system.logcat
 import kotlin.time.Duration.Companion.seconds
 
 /**
- * Which searches to run when the source provides no suggestions of its own.
+ * SY-specific file
+ * Which searches to run alongside extension-provided suggestions.
  */
 data class KeywordSearchOptions(
     val searchFullTitle: Boolean = true,
@@ -23,130 +26,91 @@ data class KeywordSearchOptions(
     val searchTitleWords: Boolean = true,
 )
 
-/** Per-request timeout so a slow/hanging site can never stall the whole suggestions flow. */
-private val RELATED_MANGAS_TIMEOUT = 30.seconds
+private val defaultRelatedSearchSemaphore = Semaphore(2)
+private val relatedRequestTimeout = 30.seconds
 
-/**
- * SY helper for the related-mangas/Suggestions feature (Komikku's extensions-lib 1.6 flow).
- *
- * Resolves the parse-capable source -- SY's [EnhancedHttpSource]/[DelegatedHttpSource] wrappers
- * re-declare popularMangaParse as `throw UnsupportedOperationException` and don't forward the
- * related-mangas flags. For [EnhancedHttpSource], [EnhancedHttpSource.source] is used so the
- * ACTIVE source is respected (the delegate-sources preference may swap the original site for
- * the integrated enhanced one).
- *
- * Matches Komikku's [Source.getRelatedMangaList] semantics:
- * 1. Extension parse and keyword search run IN PARALLEL (Komikku never uses one as a gate for
- *    the other -- an extension that reports parse support but yields nothing must not suppress
- *    the search fallback).
- * 2. Each branch is fully isolated: a failure is logged and the other branch keeps going.
- * 3. Results stream out as (keyword, mangas) pairs as they arrive; the extension parse batch is
- *    pushed with an empty keyword.
- */
+fun Source.resolveRecommendationSource(): Source = when (this) {
+    is EnhancedHttpSource -> source().resolveRecommendationSource()
+    is DelegatedHttpSource -> delegate.resolveRecommendationSource()
+    else -> this
+}
+
 suspend fun Source.getFlatRelatedMangaList(
     manga: SManga,
     options: KeywordSearchOptions = KeywordSearchOptions(),
     pushResults: suspend (Pair<String, List<SManga>>) -> Unit,
+) = fetchRelatedMangaBatches(manga, options, pushResults = pushResults)
+
+/**
+ * Parse and search are independent children of the caller. The permit covers the actual request,
+ * not its dispatcher, and a request's deadline does not cancel its siblings.
+ */
+suspend fun Source.fetchRelatedMangaBatches(
+    manga: SManga,
+    options: KeywordSearchOptions = KeywordSearchOptions(),
+    searchSemaphore: Semaphore = defaultRelatedSearchSemaphore,
+    includeExtension: Boolean = true,
+    includeSearch: Boolean = true,
+    onFailure: (Throwable) -> Unit = { logcat(LogPriority.WARN, it) { "Recommendation request failed" } },
+    pushResults: suspend (Pair<String, List<SManga>>) -> Unit,
 ) {
-    // Unwrap ALL wrapper layers -- delegates can themselves be wrapped (e.g. a delegated
-    // hentai source inside another delegated source), and a single level is not enough.
-    var parseSource: Source = this
-    while (true) {
-        parseSource = when (parseSource) {
-            is EnhancedHttpSource -> parseSource.source()
-            is DelegatedHttpSource -> parseSource.delegate
-            else -> break
+    val resolvedSource = resolveRecommendationSource()
+    if (resolvedSource.disableRelatedMangas) return
+
+    suspend fun request(keyword: String, load: suspend () -> List<SManga>) {
+        val result = try {
+            withTimeoutOrNull(relatedRequestTimeout) { load() }
+                ?: throw RecommendationRequestTimeoutException()
+        } catch (error: CancellationException) {
+            throw error
+        } catch (error: Exception) {
+            currentCoroutineContext().ensureActive()
+            onFailure(error)
+            return
         }
+        currentCoroutineContext().ensureActive()
+        if (result.isNotEmpty()) pushResults(keyword to result)
     }
-    if (parseSource.disableRelatedMangas) return
 
-    supervisorScope {
-        // Branch 1: extension-provided suggestions.
-        if (parseSource.supportsRelatedMangas) {
-            launch {
-                runCatching {
-                    withTimeout(RELATED_MANGAS_TIMEOUT) { parseSource.fetchRelatedMangaList(manga) }
-                }
-                    .onSuccess { parsed ->
-                        if (parsed.isNotEmpty()) parseSource.pushSafely("", parsed, pushResults)
-                    }
-                    .onFailure { e ->
-                        if (e is CancellationException) throw e
-                        logcat(LogPriority.WARN, e) { "fetchRelatedMangaList failed for ${parseSource.name}" }
-                    }
-            }
+    coroutineScope {
+        if (includeExtension && resolvedSource.supportsRelatedMangas) {
+            launch { request("") { resolvedSource.fetchRelatedMangaList(manga) } }
         }
-
-        // Branch 2: keyword search against the source itself.
-        if (!parseSource.disableRelatedMangasBySearch) {
+        if (includeSearch && !resolvedSource.disableRelatedMangasBySearch) {
             launch {
-                val words = LinkedHashSet<String>()
-                if (options.searchFullTitle && manga.title.isNotBlank()) {
-                    words += manga.title
-                }
-                if (
-                    options.searchOriginalTitle &&
-                    manga.originalTitle.isNotBlank() &&
-                    manga.originalTitle.lowercase() != manga.title.lowercase()
-                ) {
-                    words += manga.originalTitle
-                }
-                if (options.searchTitleWords) {
-                    val existing = words.map { it.lowercase() }.toSet()
-                    val stripped = with(parseSource) {
-                        manga.title.stripKeywordForRelatedMangas() + manga.originalTitle.stripKeywordForRelatedMangas()
+                val terms = buildList {
+                    if (options.searchFullTitle) add(manga.title)
+                    if (options.searchOriginalTitle) add(manga.originalTitle)
+                    if (options.searchTitleWords) {
+                        with(resolvedSource) {
+                            addAll(manga.title.stripKeywordForRelatedMangas())
+                            addAll(manga.originalTitle.stripKeywordForRelatedMangas())
+                        }
                     }
-                    stripped.filter { it.lowercase() !in existing }.forEach { words += it }
+                }.filter { it.isNotBlank() }.distinctBy { it.sanitize().lowercase() }
+                if (terms.isEmpty()) return@launch
+                val filters = try {
+                    resolvedSource.getFilterList()
+                } catch (error: CancellationException) {
+                    throw error
+                } catch (error: Exception) {
+                    currentCoroutineContext().ensureActive()
+                    onFailure(error)
+                    FilterList()
                 }
-                if (words.isEmpty()) return@launch
-
-                val filterList = runCatching { parseSource.getFilterList() }
-                    .onFailure { e ->
-                        if (e is CancellationException) throw e
-                        logcat(LogPriority.WARN, e) { "getFilterList failed for ${parseSource.name}" }
-                    }
-                    .getOrElse { FilterList() }
-
-                val searchDispatcher = Dispatchers.IO.limitedParallelism(2)
-                coroutineScope {
-                    words.map { keyword ->
-                        launch(searchDispatcher) {
-                            runCatching {
-                                withTimeout(RELATED_MANGAS_TIMEOUT) {
-                                    parseSource.getSearchManga(1, keyword.sanitize(), filterList).mangas
-                                }
+                terms.forEach { keyword ->
+                    launch {
+                        searchSemaphore.withPermit {
+                            request(keyword) {
+                                resolvedSource.getSearchManga(1, keyword.sanitize(), filters).mangas
                             }
-                                .onSuccess { results ->
-                                    if (results.isNotEmpty()) {
-                                        parseSource.pushSafely(keyword, results, pushResults)
-                                    }
-                                }
-                                .onFailure { e ->
-                                    if (e is CancellationException) throw e
-                                    logcat(LogPriority.ERROR, e) { "Related-manga keyword search failed: $keyword" }
-                                }
                         }
                     }
                 }
             }
         }
     }
+    currentCoroutineContext().ensureActive()
 }
 
-/**
- * A failure while handling a batch (e.g. the local DB insert) must not take down the sibling
- * keyword searches -- log it and keep streaming the remaining batches.
- */
-private suspend fun Source.pushSafely(
-    keyword: String,
-    mangas: List<SManga>,
-    pushResults: suspend (Pair<String, List<SManga>>) -> Unit,
-) {
-    try {
-        pushResults(Pair(keyword, mangas))
-    } catch (e: CancellationException) {
-        throw e
-    } catch (e: Exception) {
-        logcat(LogPriority.ERROR, e) { "Failed to handle related-mangas batch '$keyword' from $name" }
-    }
-}
+class RecommendationRequestTimeoutException : Exception("Recommendation request exceeded 30 seconds")

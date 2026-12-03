@@ -3,6 +3,7 @@ package eu.kanade.tachiyomi.ui.browse.source.feed
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.produceState
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import dev.icerock.moko.resources.StringResource
@@ -18,7 +19,6 @@ import eu.kanade.domain.manga.interactor.UpdateManga
 import eu.kanade.domain.source.interactor.GetExhSavedSearch
 import eu.kanade.domain.ui.UiPreferences
 import eu.kanade.presentation.browse.SourceFeedUI
-import eu.kanade.presentation.util.getMangaState
 import eu.kanade.tachiyomi.source.Source
 import eu.kanade.tachiyomi.source.model.FilterList
 import eu.kanade.tachiyomi.source.online.all.MangaDex
@@ -241,8 +241,15 @@ open class SourceFeedViewModel(
     }
 
     @Composable
-    fun getManga(initialManga: DomainManga): ComposeState<DomainManga> =
-        getMangaState(initialManga, getManga)
+    fun getManga(initialManga: DomainManga): ComposeState<DomainManga> {
+        return produceState(initialValue = initialManga) {
+            getManga.subscribe(initialManga.url, initialManga.source)
+                .collectLatest { manga ->
+                    if (manga == null) return@collectLatest
+                    value = manga
+                }
+        }
+    }
     private suspend fun loadSearches(source: Source) =
         getExhSavedSearch.await(sourceId, source::getFilterList)
             .sortedWith(compareBy(String.CASE_INSENSITIVE_ORDER, EXHSavedSearch::name))

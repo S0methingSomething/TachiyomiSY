@@ -4,15 +4,19 @@ import dev.icerock.moko.resources.StringResource
 import eu.kanade.tachiyomi.data.track.TrackerManager
 import eu.kanade.tachiyomi.source.Source
 import eu.kanade.tachiyomi.source.model.MangasPage
+import eu.kanade.tachiyomi.source.model.MetadataMangasPage
 import eu.kanade.tachiyomi.source.model.SManga
 import eu.kanade.tachiyomi.source.online.all.MangaDex
 import exh.md.similar.MangaDexSimilarPagingSource
+import exh.metadata.metadata.RaisedSearchMetadata
 import exh.pref.DelegateSourcePreferences
 import exh.pref.RecommendationPreferences
 import exh.source.getMainSource
 import exh.source.isMdBasedSource
+import exh.source.resolveRecommendationSource
 import kotlinx.serialization.json.Json
 import logcat.LogPriority
+import mihon.domain.manga.model.toDomainManga
 import okhttp3.OkHttpClient
 import tachiyomi.core.common.util.system.logcat
 import tachiyomi.data.source.BaseSourcePagingSource
@@ -46,77 +50,32 @@ abstract class RecommendationPagingSource(
      */
     open val associatedSourceId: Long? = null
 
-    open var autoExpand: Boolean = false
-    open var orderIndex: Int = 0
+    private val seenUrls = hashSetOf<String>()
 
-    companion object {
-        fun createSources(
-            manga: Manga,
-            source: Source,
-            networkToLocalManga: NetworkToLocalManga,
-            getTracks: GetTracks,
-            trackerManager: TrackerManager,
-            client: OkHttpClient,
-            json: Json,
-            delegateSourcePreferences: DelegateSourcePreferences,
-            recommendationPreferences: RecommendationPreferences? = null,
-        ): List<RecommendationPagingSource> {
-            val providerConfigs = recommendationPreferences?.providers?.get()
-                ?: RecommendationPreferences.defaultProviders
-
-            val enabledConfigs = providerConfigs.filter { it.enabled }
-            return buildList {
-                var order = 0
-                for (config in enabledConfigs) {
-                    val pagingSource = when (config.id) {
-                        RecommendationPreferences.PROVIDER_WEBSITE -> {
-                            if (source.supportsRelatedMangas || (!source.disableRelatedMangas && !source.disableRelatedMangasBySearch)) {
-                                WebsiteSuggestionPagingSource(manga, source, networkToLocalManga)
-                            } else {
-                                null
-                            }
-                        }
-                        RecommendationPreferences.PROVIDER_ANILIST -> {
-                            AniListPagingSource(manga, networkToLocalManga, getTracks, trackerManager, client, json)
-                        }
-                        RecommendationPreferences.PROVIDER_MYANIMELIST -> {
-                            MyAnimeListPagingSource(manga, networkToLocalManga, getTracks, trackerManager, client, json)
-                        }
-                        RecommendationPreferences.PROVIDER_MANGAUPDATES_SIMILAR -> {
-                            MangaUpdatesSimilarPagingSource(manga, networkToLocalManga, getTracks, trackerManager, client, json)
-                        }
-                        RecommendationPreferences.PROVIDER_MANGAUPDATES_COMMUNITY -> {
-                            MangaUpdatesCommunityPagingSource(manga, networkToLocalManga, getTracks, trackerManager, client, json)
-                        }
-                        else -> null
-                    }
-                    if (pagingSource != null) {
-                        pagingSource.autoExpand = config.autoExpand
-                        pagingSource.orderIndex = order++
-                        add(pagingSource)
-                    }
-                }
-
-                // Only include MangaDex if the delegate sources are enabled and the source is MD-based
-                if (source.isMdBasedSource() && delegateSourcePreferences.delegateSources.get()) {
-                    add(
-                        MangaDexSimilarPagingSource(manga, source.getMainSource() as MangaDex, networkToLocalManga).apply {
-                            orderIndex = order++
-                        },
-                    )
-                }
-
-                // Only include Comick if the source manga is from there
-                if (source.isComickSource()) {
-                    add(
-                        ComickPagingSource(manga, source, networkToLocalManga, client, json).apply {
-                            orderIndex = order++
-                        },
-                    )
-                }
-            }
-        }
+    override suspend fun getPageLoadResult(
+        source: Source?,
+        params: LoadParams<Long>,
+        mangasPage: MangasPage,
+    ): LoadResult.Page<Long, Pair<Manga, RaisedSearchMetadata?>> {
+        val page = params.key ?: 1
+        return LoadResult.Page(
+            data = materializeRecommendationPage(mangasPage, associatedSourceId, networkToLocalManga)
+                .filter { seenUrls.add(it.first.url) },
+            prevKey = null,
+            nextKey = if (mangasPage.hasNextPage) page + 1 else null,
+        )
     }
+}
+
+suspend fun materializeRecommendationPage(
+    page: MangasPage,
+    associatedSourceId: Long?,
+    networkToLocalManga: NetworkToLocalManga,
+): List<Pair<Manga, RaisedSearchMetadata?>> {
+    val metadata = (page as? MetadataMangasPage)?.mangasMetadata.orEmpty()
+    val remote = page.mangas.map { it.toDomainManga(associatedSourceId ?: -1) }
+    val local = if (associatedSourceId != null) networkToLocalManga(remote, updateInfo = false) else remote
+    return local.mapIndexed { index, manga -> manga to metadata.getOrNull(index) }
 }
 
 /**

@@ -1,6 +1,7 @@
 package eu.kanade.tachiyomi.ui.browse.feed
 
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.produceState
 import androidx.compose.ui.util.fastAny
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
@@ -12,7 +13,6 @@ import dev.zacsweers.metrox.viewmodel.ViewModelKey
 import eu.kanade.domain.manga.interactor.UpdateManga
 import eu.kanade.domain.source.service.SourcePreferences
 import eu.kanade.presentation.browse.FeedItemUI
-import eu.kanade.presentation.util.getMangaState
 import eu.kanade.tachiyomi.source.Source
 import eu.kanade.tachiyomi.source.model.FilterList
 import eu.kanade.tachiyomi.util.system.LocaleHelper
@@ -307,8 +307,15 @@ open class FeedViewModel(
     }
 
     @Composable
-    fun getManga(initialManga: DomainManga): ComposeState<DomainManga> =
-        getMangaState(initialManga, getManga)
+    fun getManga(initialManga: DomainManga): ComposeState<DomainManga> {
+        return produceState(initialValue = initialManga) {
+            getManga.subscribe(initialManga.url, initialManga.source)
+                .collectLatest { manga ->
+                    if (manga == null) return@collectLatest
+                    value = manga
+                }
+        }
+    }
 
     fun dismissDialog() {
         mutableState.update { it.copy(dialog = null) }

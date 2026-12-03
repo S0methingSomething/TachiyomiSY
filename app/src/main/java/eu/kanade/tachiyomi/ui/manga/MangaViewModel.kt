@@ -4,9 +4,7 @@ import android.content.Context
 import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.SnackbarResult
-import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
-import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.ui.util.fastAny
@@ -47,7 +45,6 @@ import eu.kanade.domain.ui.UiPreferences
 import eu.kanade.presentation.manga.DownloadAction
 import eu.kanade.presentation.manga.components.ChapterDownloadAction
 import eu.kanade.presentation.util.formattedMessage
-import eu.kanade.presentation.util.getMangaState
 import eu.kanade.tachiyomi.data.cache.CoverCache
 import eu.kanade.tachiyomi.data.download.DownloadCache
 import eu.kanade.tachiyomi.data.download.DownloadManager
@@ -71,16 +68,12 @@ import exh.md.utils.FollowStatus
 import exh.metadata.metadata.RaisedSearchMetadata
 import exh.metadata.metadata.raiseMetadata
 import exh.metadata.metadata.syMetadata
-import exh.pref.RecommendationPreferences
-import exh.recs.RecommendationCache
+import exh.recs.RecommendationProviderRegistry
+import exh.recs.RecommendationRepository
 import exh.recs.components.RecommendationPreviewState
-import exh.related.RelatedManga
-import exh.related.RelatedManga.Companion.isLoading
-import exh.related.RelatedManga.Companion.removeDuplicates
-import exh.related.RelatedManga.Companion.sorted
-import exh.source.KeywordSearchOptions
+import exh.recs.observeRecommendationManga
+import exh.recs.websiteSuggestions
 import exh.source.MERGED_SOURCE_ID
-import exh.source.getFlatRelatedMangaList
 import exh.source.getMainSource
 import exh.source.isEhBasedManga
 import exh.source.mangaDexSourceIds
@@ -89,7 +82,6 @@ import exh.util.trimOrNull
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -106,6 +98,7 @@ import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.onEach
@@ -118,7 +111,6 @@ import kotlinx.coroutines.withContext
 import logcat.LogPriority
 import mihon.core.metro.AppCoroutineScope
 import mihon.domain.chapter.interactor.FilterChaptersForDownload
-import mihon.domain.manga.model.toDomainManga
 import mihon.domain.source.interactor.UpdateMangaFromRemote
 import tachiyomi.core.common.i18n.stringResource
 import tachiyomi.core.common.preference.CheckboxState
@@ -146,7 +138,6 @@ import tachiyomi.domain.manga.interactor.GetManga
 import tachiyomi.domain.manga.interactor.GetMangaWithChapters
 import tachiyomi.domain.manga.interactor.GetMergedEntriesById
 import tachiyomi.domain.manga.interactor.GetMergedMangaById
-import tachiyomi.domain.manga.interactor.NetworkToLocalManga
 import tachiyomi.domain.manga.interactor.SetMangaChapterFlags
 import tachiyomi.domain.manga.interactor.SetMangaUserInfo
 import tachiyomi.domain.manga.model.Manga
@@ -154,7 +145,6 @@ import tachiyomi.domain.manga.model.MangaRemoteUpdate
 import tachiyomi.domain.manga.model.MangaWithChapterCount
 import tachiyomi.domain.manga.model.MergedEntry
 import tachiyomi.domain.manga.model.applyFilter
-import tachiyomi.domain.source.model.StubSource
 import tachiyomi.domain.source.service.SourceManager
 import tachiyomi.domain.track.interactor.GetTracks
 import tachiyomi.domain.track.interactor.UpsertTrack
@@ -199,10 +189,8 @@ class MangaViewModel(
     private val setMangaUserInfo: SetMangaUserInfo,
     private val updateHelper: EHentaiUpdateHelper,
     private val preferenceStore: PreferenceStore,
-    // SY --> (Komikku: related mangas port)
-    private val networkToLocalManga: NetworkToLocalManga,
-    private val recommendationPreferences: RecommendationPreferences,
-    private val recommendationCache: RecommendationCache,
+    private val recommendationRepository: RecommendationRepository,
+    private val recommendationRegistry: RecommendationProviderRegistry,
     // SY <--
     private val getDuplicateLibraryManga: GetDuplicateLibraryManga,
     private val getAvailableScanlators: GetAvailableScanlators,
@@ -309,62 +297,28 @@ class MangaViewModel(
     // SY -->
     private val pagePreviewsState = MutableStateFlow<PagePreviewState>(PagePreviewState.Loading)
 
-    // Komikku: related manga collection. Shared between the details screen and the inline
-    // suggestions subscreen -- kept on its own flow instead of [State.Success] so the upstream
-    // combine stays untouched, and nothing is discarded when the subscreen closes.
-    private val relatedMangaCollection = MutableStateFlow<List<RelatedManga>?>(null)
-    private val _isRelatedMangasFetched = MutableStateFlow<Boolean?>(null)
-    val isRelatedMangasFetched: StateFlow<Boolean?> = _isRelatedMangasFetched
+    private val recommendationRefresh = MutableStateFlow(0)
 
-    // Derived flows are lazy: [state] is declared further down and must not be touched during
-    // class initialization. Including [State.Success] here keeps re-emission correct even when
-    // related results arrive before the initial load finishes (staleness fix).
-    val relatedMangas: StateFlow<List<RelatedManga>?> by lazy {
-        combine(
-            relatedMangaCollection,
-            _isRelatedMangasFetched,
-            state.map { (it as? State.Success)?.manga }.distinctUntilChanged(),
-        ) { relatedMangaCollection, isRelatedMangasFetched, manga ->
-            if (manga == null) return@combine null
-            relatedMangaCollection
-                ?.sorted(manga)
-                ?.removeDuplicates(manga)
-                ?.filter { it.isVisible() }
-                ?.isLoading(isRelatedMangasFetched)
-                // A fetched (but empty) collection means the source offers no suggestions
-                ?: if (isRelatedMangasFetched == true) emptyList() else null
-        }
-            .flowOn(Dispatchers.Default)
-            .stateIn(viewModelScope, SharingStarted.Lazily, null)
-    }
-
-    // The inline suggestions row is derived from the shared collection instead of running its
-    // own network fetch (Komikku-style: one fetch feeds everything), backed by
-    // [RecommendationCache] so closing + reopening the screen doesn't refetch.
     val recommendationPreview: StateFlow<RecommendationPreviewState> by lazy {
-        combine(
-            relatedMangas,
-            state.map { it as? State.Success }.distinctUntilChangedBy { it?.source },
-        ) { relatedMangas, success ->
-            val mangas = relatedMangas
-                ?.filterIsInstance<RelatedManga.Success>()
-                ?.flatMap { it.mangaList }
-                ?.distinctBy { it.id }
-                ?.take(15)
-                .orEmpty()
-            if (mangas.isEmpty() || success == null) {
-                RecommendationPreviewState.Empty
+        recommendationRepository.websiteSuggestions(
+            recommendationRegistry.observeRequests(
+                state.filterIsInstance<State.Success>().map { it.manga }.filter { it.source != MERGED_SOURCE_ID },
+            ) { sourceManager.getOrStub(it.source) },
+            recommendationRefresh,
+        ).flatMapLatest { (request, mangas) ->
+            if (request == null || mangas.isEmpty()) {
+                flowOf<RecommendationPreviewState>(RecommendationPreviewState.Empty)
             } else {
-                RecommendationPreviewState.Success(
-                    title = success.source.getMainSource().name,
-                    mangas = mangas,
-                )
+                combine(mangas.map { observeRecommendationManga(it, getManga::subscribe) }) { current ->
+                    RecommendationPreviewState.Success(
+                        sourceManager.getOrStub(request.seed.sourceId).getMainSource().name,
+                        current.toList(),
+                    ) as RecommendationPreviewState
+                }
             }
-        }
-            .flowOn(Dispatchers.Default)
-            .stateIn(viewModelScope, SharingStarted.Lazily, RecommendationPreviewState.Empty)
+        }.flowOn(Dispatchers.IO)
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(0, 0), RecommendationPreviewState.Empty)
     }
-    // SY <--
 
     // Edited info isn't stored in the database, so each edit bumps this to show it
     private val mangaInfoEdits = MutableStateFlow(0)
@@ -599,7 +553,6 @@ class MangaViewModel(
             } else {
                 pagePreviewsState.value = PagePreviewState.Unused
             }
-            fetchRelatedMangasFromSource()
             // SY <--
             val needRefreshInfo = !manga.initialized
             val needRefreshChapter = loadedState.chapters.isEmpty()
@@ -644,15 +597,14 @@ class MangaViewModel(
     fun fetchAllFromSource(manualFetch: Boolean = true) {
         viewModelScope.launch {
             isRefreshingData.value = true
-            val manga = getMangaAndChapters.awaitManga(mangaId)
             fetchAllFromSource(
-                manga = manga,
+                manga = getMangaAndChapters.awaitManga(mangaId),
                 manualFetch = manualFetch,
                 fetchDetails = true,
                 fetchChapters = true,
             )
             // SY -->
-            fetchRelatedMangasFromSource(forceRefresh = true)
+            recommendationRefresh.update { it + 1 }
             // SY <--
             isRefreshingData.value = false
         }
@@ -960,12 +912,6 @@ class MangaViewModel(
         }
     }
 
-    // SY -->
-    @Composable
-    fun getManga(initialManga: Manga): androidx.compose.runtime.State<Manga> =
-        getMangaState(initialManga, getManga)
-    // SY <--
-
     /**
      * Move the given manga to the category.
      *
@@ -1063,84 +1009,6 @@ class MangaViewModel(
         }
     }
 
-    private var relatedMangasFetchJob: Job? = null
-
-    private fun setRelatedMangasFetchedStatus(status: Boolean) {
-        _isRelatedMangasFetched.value = status
-    }
-
-    /**
-     * Requests related mangas (website suggestions) for the current manga.
-     * Ported from Komikku's [MangaScreenModel.fetchRelatedMangasFromSource]: results are pushed
-     * into the related manga collection as they arrive, and the inline preview row derives from
-     * the same collection. An app-scoped LRU cache ([RecommendationCache]) sits in front so
-     * closing + reopening the details screen doesn't refetch or re-insert anything.
-     */
-    fun fetchRelatedMangasFromSource(forceRefresh: Boolean = false) {
-        val state = successState ?: return
-        if (state.manga.source == MERGED_SOURCE_ID) return
-        val websiteProvider = recommendationPreferences.providers.get()
-            .firstOrNull { it.id == RecommendationPreferences.PROVIDER_WEBSITE }
-        if (websiteProvider?.enabled != true) {
-            setRelatedMangasFetchedStatus(true)
-            return
-        }
-
-        // Cache hit: seed the collection instantly -- no network, no DB writes.
-        val cached = recommendationCache.getWebsiteSuggestions(state.manga.id)
-        if (cached != null && !forceRefresh) {
-            if (relatedMangaCollection.value == null) {
-                relatedMangaCollection.value = listOf(RelatedManga.Success(keyword = "", mangaList = cached))
-            }
-            setRelatedMangasFetchedStatus(true)
-            return
-        }
-
-        // Don't stack duplicate fetches for the same entry (rapid screen re-entry or the
-        // post-details refresh): one in-flight fetch is enough -- results are pushed into the
-        // same collection either way. Matches Komikku's single-fetch behavior.
-        if (relatedMangasFetchJob?.isActive == true) return
-
-        setRelatedMangasFetchedStatus(false)
-        relatedMangasFetchJob = viewModelScope.launch(Dispatchers.IO) {
-            val collected = mutableListOf<RelatedManga.Success>()
-            try {
-                if (state.source !is StubSource) {
-                    val keywordOptions = KeywordSearchOptions(
-                        searchFullTitle = recommendationPreferences.keywordSearchFullTitle.get(),
-                        searchOriginalTitle = recommendationPreferences.keywordSearchOriginalTitle.get(),
-                        searchTitleWords = recommendationPreferences.keywordSearchTitleWords.get(),
-                    )
-                    state.source.getFlatRelatedMangaList(
-                        manga = state.manga.toSManga(),
-                        options = keywordOptions,
-                    ) { pair ->
-                        /* Push found related mangas into collection */
-                        val relatedManga = RelatedManga.Success.fromPair(pair) { mangaList ->
-                            mangaList
-                                .map { it.toDomainManga(state.source.id) }
-                                .distinctBy { it.url }
-                                .let { networkToLocalManga(manga = it, updateInfo = false) }
-                        }
-                        synchronized(collected) { collected += relatedManga }
-                        relatedMangaCollection.update { collection ->
-                            collection?.plus(relatedManga) ?: listOf(relatedManga)
-                        }
-                    }
-                }
-            } catch (e: Exception) {
-                logcat(LogPriority.ERROR, e)
-            } finally {
-                synchronized(collected) {
-                    val suggestions = collected.flatMap { it.mangaList }.distinctBy { it.id }
-                    if (suggestions.isNotEmpty()) {
-                        recommendationCache.putWebsiteSuggestions(state.manga.id, suggestions)
-                    }
-                }
-                setRelatedMangasFetchedStatus(true)
-            }
-        }
-    }
     // SY <--
 
     /**
@@ -1714,6 +1582,7 @@ class MangaViewModel(
             val alwaysShowReadingProgress: Boolean,
             val previewsRowCount: Int,
             val showHomeOnRecommendations: Boolean,
+            // SY <--
         ) : State {
             val processedChapters by lazy {
                 chapters.applyFilters(manga).toList()

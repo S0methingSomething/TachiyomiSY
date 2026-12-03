@@ -43,13 +43,12 @@ import eu.kanade.presentation.components.AppBar
 import eu.kanade.presentation.library.components.MangaComfortableGridItem
 import eu.kanade.presentation.util.formattedMessage
 import exh.recs.RecommendationItemResult
+import exh.recs.RecommendationProvider
 import exh.recs.RecommendsViewModel
-import exh.recs.sources.RecommendationPagingSource
 import mihon.icons.materialsymbols.MaterialSymbols
 import mihon.icons.materialsymbols.automirroredrounded.ArrowForward
 import mihon.icons.materialsymbols.rounded.KeyboardArrowDown
 import mihon.icons.materialsymbols.rounded.KeyboardArrowUp
-import nl.adaptivity.xmlutil.core.impl.multiplatform.name
 import tachiyomi.domain.manga.model.Manga
 import tachiyomi.domain.manga.model.asMangaCover
 import tachiyomi.presentation.core.components.material.Scaffold
@@ -65,7 +64,7 @@ fun RecommendsScreen(
     state: RecommendsViewModel.State,
     navigateUp: () -> Unit,
     getManga: @Composable (Manga) -> State<Manga>,
-    onClickSource: (RecommendationPagingSource) -> Unit,
+    onClickSource: (RecommendationProvider) -> Unit,
     onClickItem: (Manga) -> Unit,
     onLongClickItem: (Manga) -> Unit,
     goHome: (() -> Unit)? = null,
@@ -93,10 +92,10 @@ fun RecommendsScreen(
 
 @Composable
 internal fun RecommendsContent(
-    items: Map<RecommendationPagingSource, RecommendationItemResult>,
+    items: Map<RecommendationProvider, RecommendationItemResult>,
     contentPadding: PaddingValues,
     getManga: @Composable (Manga) -> State<Manga>,
-    onClickSource: (RecommendationPagingSource) -> Unit,
+    onClickSource: (RecommendationProvider) -> Unit,
     onClickItem: (Manga) -> Unit,
     onLongClickItem: (Manga) -> Unit,
 ) {
@@ -123,7 +122,7 @@ internal fun RecommendsContent(
         contentPadding = contentPadding,
     ) {
         items.forEach { (source, recResult) ->
-            val sourceKey = "${source::class.name}-${source.name}-${source.category.resourceId}"
+            val sourceKey = "${source.id}-${source.associatedSourceId}"
             item(key = sourceKey) {
                 val isExpanded = expandedStates[sourceKey] ?: source.autoExpand
                 RecommendationSection(
@@ -145,7 +144,7 @@ internal fun RecommendsContent(
 
 @Composable
 private fun RecommendationSection(
-    source: RecommendationPagingSource,
+    source: RecommendationProvider,
     recResult: RecommendationItemResult,
     isExpanded: Boolean,
     onToggleExpand: () -> Unit,

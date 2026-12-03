@@ -15,25 +15,20 @@ import eu.kanade.domain.source.service.SourcePreferences
 import eu.kanade.domain.track.interactor.AddTracks
 import eu.kanade.domain.ui.UiPreferences
 import eu.kanade.tachiyomi.data.cache.CoverCache
-import eu.kanade.tachiyomi.data.track.TrackerManager
-import eu.kanade.tachiyomi.network.NetworkHelper
 import eu.kanade.tachiyomi.source.model.FilterList
 import eu.kanade.tachiyomi.ui.browse.source.browse.BrowseSourceViewModel
 import exh.metadata.metadata.RaisedSearchMetadata
-import exh.pref.DelegateSourcePreferences
-import exh.pref.RecommendationPreferences
-import exh.recs.sources.RecommendationPagingSource
-import exh.recs.sources.StaticResultPagingSource
+import exh.recs.sources.RepositoryRecommendationPagingSource
 import exh.source.ExhPreferences
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.launch
-import kotlinx.serialization.json.Json
 import mihon.core.metro.AppCoroutineScope
 import tachiyomi.domain.category.interactor.GetCategories
 import tachiyomi.domain.category.interactor.SetMangaCategories
@@ -46,6 +41,7 @@ import tachiyomi.domain.manga.model.Manga
 import tachiyomi.domain.source.interactor.DeleteSavedSearchById
 import tachiyomi.domain.source.interactor.GetRemoteManga
 import tachiyomi.domain.source.interactor.InsertSavedSearch
+import tachiyomi.domain.source.repository.SourcePagingSource
 import tachiyomi.domain.source.service.SourceManager
 import tachiyomi.domain.track.interactor.GetTracks
 
@@ -56,13 +52,8 @@ import tachiyomi.domain.track.interactor.GetTracks
 class BrowseRecommendsViewModel(
     @Assisted private val args: BrowseRecommendsArgs,
     private val getManga: GetManga,
-    private val networkToLocalManga: NetworkToLocalManga,
-    private val getTracks: GetTracks,
-    private val trackerManager: TrackerManager,
-    private val networkHelper: NetworkHelper,
-    private val json: Json,
-    private val delegateSourcePreferences: DelegateSourcePreferences,
-    private val recommendationPreferences: RecommendationPreferences,
+    private val registry: RecommendationProviderRegistry,
+    private val repository: RecommendationRepository,
     sourceManager: SourceManager,
     sourcePreferences: SourcePreferences,
     libraryPreferences: LibraryPreferences,
@@ -114,14 +105,16 @@ class BrowseRecommendsViewModel(
         fun create(args: BrowseRecommendsArgs): BrowseRecommendsViewModel
     }
 
-    val recommendationState: StateFlow<RecommendationPagingSource?>
+    val recommendationState: StateFlow<RecommendationProvider?>
         field = MutableStateFlow(null)
 
     @Volatile
-    private var pagingSourceFactory: (() -> RecommendationPagingSource)? = null
+    private var pagingSourceFactory: (() -> SourcePagingSource)? = null
 
-    override fun createSourcePagingSource(query: String, filters: FilterList): RecommendationPagingSource {
-        return pagingSourceFactory!!()
+    private var currentPagingSource: SourcePagingSource? = null
+
+    override fun createSourcePagingSource(query: String, filters: FilterList): SourcePagingSource {
+        return pagingSourceFactory!!().also { currentPagingSource = it }
     }
 
     override fun Flow<Manga>.combineMetadata(metadata: RaisedSearchMetadata?): Flow<Pair<Manga, RaisedSearchMetadata?>> {
@@ -133,34 +126,28 @@ class BrowseRecommendsViewModel(
         update { it.copy(filterable = false) }
 
         viewModelScope.launch(Dispatchers.IO) {
-            val factory: () -> RecommendationPagingSource = when (args) {
+            val requests = when (args) {
                 is BrowseRecommendsArgs.MergedSourceMangas -> {
-                    { StaticResultPagingSource(args.results, networkToLocalManga) }
+                    flowOf(listOf(registry.merged(args.results)))
                 }
                 is BrowseRecommendsArgs.SingleSourceManga -> {
-                    val manga = getManga.await(args.mangaId)!!
-                    val source = sourceManager.getOrStub(args.sourceId)
-
-                    val pagingSource = {
-                        RecommendationPagingSource.createSources(
-                            manga,
-                            source,
-                            networkToLocalManga,
-                            getTracks,
-                            trackerManager,
-                            networkHelper.client,
-                            json,
-                            delegateSourcePreferences,
-                            recommendationPreferences,
-                        ).first {
-                            it::class.qualifiedName == args.recommendationSourceName
-                        }
-                    }
-                    pagingSource
+                    registry.observeRequests(getManga.subscribe(args.mangaId)) { sourceManager.getOrStub(args.sourceId) }
                 }
             }
-            pagingSourceFactory = factory
-            recommendationState.value = factory()
+            requests.collectLatest { enabled ->
+                val request = when (args) {
+                    is BrowseRecommendsArgs.SingleSourceManga -> registry.find(enabled, args.recommendationSourceName)
+                    is BrowseRecommendsArgs.MergedSourceMangas -> enabled.single()
+                } ?: registry.merged(
+                    exh.recs.batch.Results("", tachiyomi.i18n.sy.SYMR.strings.similar_titles.resourceId, null, emptyMap()),
+                )
+                var created = false
+                pagingSourceFactory = {
+                    RepositoryRecommendationPagingSource(repository, request, refresh = created).also { created = true }
+                }
+                recommendationState.value = request.provider
+                currentPagingSource?.invalidate()
+            }
         }
     }
 }

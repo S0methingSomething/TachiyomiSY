@@ -12,7 +12,6 @@ import exh.recs.RecommendsArgs.MergedSourceMangas
 import exh.recs.RecommendsArgs.SingleSourceManga
 import exh.recs.batch.RankedSearchResults
 import exh.recs.components.RecommendsScreen
-import exh.recs.sources.StaticResultPagingSource
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.Transient
 import mihon.app.di.appGraph
@@ -72,7 +71,6 @@ fun RecommendsScreen(args: RecommendsArgs) {
         navigateUp = navigator::pop,
         getManga = @Composable { manga: Manga -> viewModel.getManga(manga) },
         onClickSource = { pagingSource ->
-            // Pass class name of paging source as screens need to be serializable
             navigator.push(
                 BrowseRecommendsRoute(
                     when (args) {
@@ -80,11 +78,11 @@ fun RecommendsScreen(args: RecommendsArgs) {
                             BrowseRecommendsArgs.SingleSourceManga(
                                 args.mangaId,
                                 args.sourceId,
-                                pagingSource::class.qualifiedName!!,
+                                pagingSource.id,
                             )
                         is MergedSourceMangas ->
                             BrowseRecommendsArgs.MergedSourceMangas(
-                                (pagingSource as StaticResultPagingSource).data,
+                                pagingSource.mergedResults!!,
                             )
                     },
                     pagingSource.associatedSourceId == null,

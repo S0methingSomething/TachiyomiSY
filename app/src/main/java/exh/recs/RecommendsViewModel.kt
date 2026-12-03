@@ -12,48 +12,30 @@ import dev.zacsweers.metro.AssistedInject
 import dev.zacsweers.metro.ContributesIntoMap
 import dev.zacsweers.metrox.viewmodel.ManualViewModelAssistedFactory
 import dev.zacsweers.metrox.viewmodel.ManualViewModelAssistedFactoryKey
-import eu.kanade.tachiyomi.data.track.TrackerManager
-import eu.kanade.tachiyomi.network.NetworkHelper
-import exh.pref.DelegateSourcePreferences
-import exh.pref.RecommendationPreferences
-import exh.recs.sources.RecommendationPagingSource
-import exh.recs.sources.StaticResultPagingSource
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.async
-import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.update
-import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
-import kotlinx.serialization.json.Json
-import mihon.domain.manga.model.toDomainManga
 import tachiyomi.domain.manga.interactor.GetManga
-import tachiyomi.domain.manga.interactor.NetworkToLocalManga
 import tachiyomi.domain.manga.model.Manga
 import tachiyomi.domain.source.service.SourceManager
-import tachiyomi.domain.track.interactor.GetTracks
 
 /**
  * SY-specific file
  */
 @AssistedInject
-open class RecommendsViewModel(
+class RecommendsViewModel(
     @Assisted private val args: RecommendsArgs,
     sourceManager: SourceManager,
     private val getManga: GetManga,
-    private val networkToLocalManga: NetworkToLocalManga,
-    private val getTracks: GetTracks,
-    private val trackerManager: TrackerManager,
-    private val networkHelper: NetworkHelper,
-    private val json: Json,
-    private val delegateSourcePreferences: DelegateSourcePreferences,
-    private val recommendationPreferences: RecommendationPreferences,
+    registry: RecommendationProviderRegistry,
+    repository: RecommendationRepository,
 ) : ViewModel() {
-
     val state: StateFlow<State>
         field = MutableStateFlow(State())
 
@@ -64,113 +46,47 @@ open class RecommendsViewModel(
         fun create(args: RecommendsArgs): RecommendsViewModel
     }
 
-    private val coroutineDispatcher = Dispatchers.IO.limitedParallelism(5)
-
-    private val sortComparator = { map: Map<RecommendationPagingSource, RecommendationItemResult> ->
-        compareBy<RecommendationPagingSource>(
-            { (map[it] as? RecommendationItemResult.Success)?.isEmpty ?: true },
-            { it.orderIndex },
-            { it.name },
-            { it.category.resourceId },
-        )
-    }
-
     init {
-        viewModelScope.launch(Dispatchers.IO) {
-            val recommendationSources = when (args) {
-                is RecommendsArgs.SingleSourceManga -> {
-                    val manga = getManga.await(args.mangaId)!!
+        viewModelScope.launch {
+            val requests = when (args) {
+                is RecommendsArgs.SingleSourceManga -> registry.observeRequests(
+                    getManga.subscribe(args.mangaId),
+                ) { manga ->
                     state.update { it.copy(title = manga.title) }
-
-                    RecommendationPagingSource.createSources(
-                        manga,
-                        sourceManager.getOrStub(args.sourceId),
-                        networkToLocalManga,
-                        getTracks,
-                        trackerManager,
-                        networkHelper.client,
-                        json,
-                        delegateSourcePreferences,
-                        recommendationPreferences,
-                    )
+                    sourceManager.getOrStub(args.sourceId)
                 }
-                is RecommendsArgs.MergedSourceMangas -> {
-                    args.mergedResults.map { StaticResultPagingSource(it, networkToLocalManga) }
-                }
+                is RecommendsArgs.MergedSourceMangas -> flowOf(args.mergedResults.map(registry::merged))
             }
-
-            updateItems(
-                recommendationSources
-                    .associateWith { RecommendationItemResult.Loading },
-            )
-
-            recommendationSources.map { recSource ->
-                async {
-                    if (state.value.items[recSource] !is RecommendationItemResult.Loading) {
-                        return@async
-                    }
-
-                    try {
-                        val page = withContext(coroutineDispatcher) {
-                            recSource.requestNextPage(null, 1)
-                        }
-
-                        val titles = page.mangas.map {
-                            val recSourceId = recSource.associatedSourceId
-                            if (recSourceId != null) {
-                                // If the recommendation is associated with a source, resolve it
-                                networkToLocalManga(it.toDomainManga(recSourceId))
-                            } else {
-                                // Otherwise, skip this step. The user will be prompted to choose a source via SmartSearch
-                                it.toDomainManga(-1)
+            requests.collectLatest { enabled ->
+                state.update { it.copy(items = enabled.associate { request -> request.provider to RecommendationItemResult.Loading }) }
+                coroutineScope {
+                    enabled.forEach { request ->
+                        launch {
+                            repository.observe(request).collect { result ->
+                                val item = when (result) {
+                                    RecommendationLoadState.Loading -> RecommendationItemResult.Loading
+                                    is RecommendationLoadState.Error -> RecommendationItemResult.Error(result.cause)
+                                    is RecommendationLoadState.Success -> RecommendationItemResult.Success(result.page.items.map { it.manga })
+                                }
+                                state.update { it.copy(items = it.items.withRecommendation(request.provider, item)) }
                             }
                         }
-
-                        if (isActive) {
-                            updateItem(recSource, RecommendationItemResult.Success(titles))
-                        }
-                    } catch (e: Exception) {
-                        if (isActive) {
-                            updateItem(recSource, RecommendationItemResult.Error(e))
-                        }
                     }
                 }
-            }.awaitAll()
+            }
         }
     }
 
     @Composable
-    fun getManga(initialManga: Manga): androidx.compose.runtime.State<Manga> {
-        return produceState(initialValue = initialManga) {
-            getManga.subscribe(initialManga.url, initialManga.source)
-                .filterNotNull()
-                .collectLatest { manga ->
-                    value = manga
-                }
+    fun getManga(initialManga: Manga): androidx.compose.runtime.State<Manga> =
+        produceState(initialValue = initialManga, initialManga.source, initialManga.url) {
+            observeRecommendationManga(initialManga, getManga::subscribe).collectLatest { value = it }
         }
-    }
-
-    private fun updateItems(items: Map<RecommendationPagingSource, RecommendationItemResult>) {
-        state.update {
-            it.copy(
-                items = items
-                    .toSortedMap(sortComparator(items)),
-            )
-        }
-    }
-
-    private fun updateItem(source: RecommendationPagingSource, result: RecommendationItemResult) {
-        synchronized(state.value.items) {
-            val map = state.value.items.toMutableMap()
-            map[source] = result
-            updateItems(map.toMap())
-        }
-    }
 
     @Immutable
     data class State(
         val title: String? = null,
-        val items: Map<RecommendationPagingSource, RecommendationItemResult> = emptyMap(),
+        val items: Map<RecommendationProvider, RecommendationItemResult> = emptyMap(),
     ) {
         val progress: Int = items.count { it.value !is RecommendationItemResult.Loading }
         val total: Int = items.size
@@ -180,19 +96,10 @@ open class RecommendsViewModel(
 
 sealed interface RecommendationItemResult {
     data object Loading : RecommendationItemResult
-
-    data class Error(
-        val throwable: Throwable,
-    ) : RecommendationItemResult
-
-    data class Success(
-        val result: List<Manga>,
-    ) : RecommendationItemResult {
-        val isEmpty: Boolean
-            get() = result.isEmpty()
+    data class Error(val throwable: Throwable) : RecommendationItemResult
+    data class Success(val result: List<Manga>) : RecommendationItemResult {
+        val isEmpty get() = result.isEmpty()
     }
-
-    fun isVisible(onlyShowHasResults: Boolean): Boolean {
-        return !onlyShowHasResults || (this is Success && !this.isEmpty)
-    }
+    fun isVisible(onlyShowHasResults: Boolean): Boolean =
+        !onlyShowHasResults || (this is Success && !this.isEmpty)
 }

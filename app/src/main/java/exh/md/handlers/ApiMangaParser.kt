@@ -1,8 +1,8 @@
 package exh.md.handlers
 
+import android.content.Context
 import eu.kanade.tachiyomi.source.model.SChapter
 import eu.kanade.tachiyomi.source.model.SManga
-import eu.kanade.tachiyomi.source.online.MetadataSource
 import exh.log.xLogE
 import exh.md.dto.ChapterDataDto
 import exh.md.dto.ChapterDto
@@ -13,6 +13,9 @@ import exh.md.utils.MdUtil
 import exh.md.utils.asMdMap
 import exh.metadata.metadata.MangaDexSearchMetadata
 import exh.metadata.metadata.base.RaisedTag
+import exh.metadata.metadata.raiseMetadata
+import exh.metadata.metadata.syMetadata
+import exh.metadata.metadata.toMemo
 import exh.util.capitalize
 import exh.util.floor
 import exh.util.nullIfEmpty
@@ -22,10 +25,8 @@ import java.util.Locale
  * SY-specific file
  */
 class ApiMangaParser(
+    private val context: Context,
     private val lang: String,
-    private val getManga: MetadataSource.GetMangaId,
-    private val insertFlatMetadata: MetadataSource.InsertFlatMetadata,
-    private val getFlatMetadataById: MetadataSource.GetFlatMetadataById,
 ) {
 
     val metaClass = MangaDexSearchMetadata::class
@@ -37,7 +38,6 @@ class ApiMangaParser(
 
     suspend fun parseToManga(
         manga: SManga,
-        sourceId: Long,
         input: MangaDto,
         simpleChapters: List<String>,
         statistics: StatisticsMangaDto?,
@@ -47,13 +47,7 @@ class ApiMangaParser(
         finalChapterInDesc: Boolean,
         preferExtensionLangTitle: Boolean,
     ): SManga {
-        val mangaId = getManga.awaitId(manga.url, sourceId)
-        val metadata = if (mangaId != null) {
-            val flatMetadata = getFlatMetadataById.await(mangaId)
-            flatMetadata?.raise(metaClass) ?: newMetaInstance()
-        } else {
-            newMetaInstance()
-        }
+        val metadata = manga.memo.syMetadata()?.raiseMetadata(metaClass) ?: newMetaInstance()
 
         parseIntoMetadata(
             metadata,
@@ -66,10 +60,7 @@ class ApiMangaParser(
             finalChapterInDesc,
             preferExtensionLangTitle,
         )
-        if (mangaId != null) {
-            metadata.mangaId = mangaId
-            insertFlatMetadata.await(metadata.flatten())
-        }
+        manga.memo = metadata.toMemo()
 
         return metadata.createMangaInfo(manga)
     }
@@ -113,10 +104,11 @@ class ApiMangaParser(
                 ).orEmpty()
 
                 description = MdUtil.cleanDescription(rawDesc)
-                    .let { if (altTitlesInDesc) MdUtil.addAltTitleToDesc(it, altTitles) else it }
+                    .let { if (altTitlesInDesc) MdUtil.addAltTitleToDesc(context, it, altTitles) else it }
                     .let {
                         if (finalChapterInDesc) {
                             MdUtil.addFinalChapterToDesc(
+                                context,
                                 it,
                                 mangaAttributesDto.lastVolume,
                                 mangaAttributesDto.lastChapter,

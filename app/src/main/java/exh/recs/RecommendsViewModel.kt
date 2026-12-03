@@ -42,7 +42,7 @@ import tachiyomi.domain.track.interactor.GetTracks
  */
 @AssistedInject
 open class RecommendsViewModel(
-    @Assisted private val args: RecommendsScreen.Args,
+    @Assisted private val args: RecommendsArgs,
     sourceManager: SourceManager,
     private val getManga: GetManga,
     private val networkToLocalManga: NetworkToLocalManga,
@@ -61,7 +61,7 @@ open class RecommendsViewModel(
     @ManualViewModelAssistedFactoryKey
     @ContributesIntoMap(AppScope::class)
     interface Factory : ManualViewModelAssistedFactory {
-        fun create(args: RecommendsScreen.Args): RecommendsViewModel
+        fun create(args: RecommendsArgs): RecommendsViewModel
     }
 
     private val coroutineDispatcher = Dispatchers.IO.limitedParallelism(5)
@@ -78,7 +78,7 @@ open class RecommendsViewModel(
     init {
         viewModelScope.launch(Dispatchers.IO) {
             val recommendationSources = when (args) {
-                is RecommendsScreen.Args.SingleSourceManga -> {
+                is RecommendsArgs.SingleSourceManga -> {
                     val manga = getManga.await(args.mangaId)!!
                     state.update { it.copy(title = manga.title) }
 
@@ -94,7 +94,7 @@ open class RecommendsViewModel(
                         recommendationPreferences,
                     )
                 }
-                is RecommendsScreen.Args.MergedSourceMangas -> {
+                is RecommendsArgs.MergedSourceMangas -> {
                     args.mergedResults.map { StaticResultPagingSource(it, networkToLocalManga) }
                 }
             }

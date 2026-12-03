@@ -44,6 +44,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
+import kotlinx.serialization.Serializable
 import logcat.LogPriority
 import mihon.app.di.appGraph
 import mihon.icons.materialsymbols.MaterialSymbols
@@ -56,21 +57,23 @@ import tachiyomi.presentation.core.components.material.padding
 import tachiyomi.presentation.core.i18n.stringResource
 import tachiyomi.presentation.core.util.collectAsState
 import tachiyomi.presentation.core.util.secondaryItemAlpha
-import uy.kohesive.injekt.Injekt
-import uy.kohesive.injekt.api.get
 
 /**
  * SY-specific file
  */
-object SettingsMangadexScreen : SearchableSettings {
+@Serializable
+data object SettingsMangadexScreen : SearchableSettings {
 
     @ReadOnlyComposable
     @Composable
     override fun getTitleRes() = SYMR.strings.pref_category_mangadex
 
-    override fun isEnabled(): Boolean = runBlocking {
-        val appGraph = Injekt.get<Context>().appGraph
-        MdUtil.getEnabledMangaDexs(appGraph.sourcePreferences, appGraph.sourceManager).isNotEmpty()
+    @Composable
+    override fun isEnabled(): Boolean {
+        val appGraph = LocalContext.current.appGraph
+        return runBlocking {
+            MdUtil.getEnabledMangaDexs(appGraph.sourcePreferences, appGraph.sourceManager).isNotEmpty()
+        }
     }
 
     @Composable
@@ -282,6 +285,7 @@ object SettingsMangadexScreen : SearchableSettings {
                     scope.launch {
                         LibraryUpdateWorker.startNow(
                             context.workManager,
+                            syncPreferences = context.appGraph.syncPreferences,
                             target = LibraryUpdateWorker.Target.SYNC_FOLLOWS,
                         )
                     }
@@ -306,6 +310,7 @@ object SettingsMangadexScreen : SearchableSettings {
                 scope.launch {
                     LibraryUpdateWorker.startNow(
                         context.workManager,
+                        syncPreferences = context.appGraph.syncPreferences,
                         target = LibraryUpdateWorker.Target.PUSH_FAVORITES,
                     )
                 }

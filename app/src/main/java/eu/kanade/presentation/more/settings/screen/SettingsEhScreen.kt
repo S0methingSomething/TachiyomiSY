@@ -48,12 +48,15 @@ import exh.eh.EHentaiUpdateWorker
 import exh.eh.EHentaiUpdateWorkerConstants
 import exh.eh.EHentaiUpdaterStats
 import exh.metadata.metadata.EHentaiSearchMetadata
+import exh.metadata.metadata.raiseMetadata
+import exh.metadata.metadata.syMetadata
 import exh.source.ExhPreferences
 import exh.ui.login.EhLoginActivity
 import exh.util.nullIfBlank
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import logcat.LogPriority
 import mihon.app.di.appGraph
@@ -66,13 +69,10 @@ import tachiyomi.domain.library.service.LibraryPreferences.Companion.DEVICE_CHAR
 import tachiyomi.domain.library.service.LibraryPreferences.Companion.DEVICE_ONLY_ON_WIFI
 import tachiyomi.domain.manga.interactor.DeleteFavoriteEntries
 import tachiyomi.domain.manga.interactor.GetExhFavoriteMangaWithMetadata
-import tachiyomi.domain.manga.interactor.GetFlatMetadataById
 import tachiyomi.i18n.MR
 import tachiyomi.i18n.sy.SYMR
 import tachiyomi.presentation.core.i18n.stringResource
 import tachiyomi.presentation.core.util.collectAsState
-import uy.kohesive.injekt.Injekt
-import uy.kohesive.injekt.api.get
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.days
 import kotlin.time.Duration.Companion.hours
@@ -83,13 +83,15 @@ import kotlin.time.Duration.Companion.seconds
 /**
  * SY-specific file
  */
-object SettingsEhScreen : SearchableSettings {
+@Serializable
+data object SettingsEhScreen : SearchableSettings {
 
     @ReadOnlyComposable
     @Composable
     override fun getTitleRes() = SYMR.strings.pref_category_eh
 
-    override fun isEnabled(): Boolean = Injekt.get<Context>().appGraph.exhPreferences.isHentaiEnabled.get()
+    @Composable
+    override fun isEnabled(): Boolean = LocalContext.current.appGraph.exhPreferences.isHentaiEnabled.get()
 
     @Composable
     fun Reconfigure(
@@ -127,7 +129,6 @@ object SettingsEhScreen : SearchableSettings {
     override fun getPreferences(): List<Preference> {
         val context = LocalContext.current
         val exhPreferences: ExhPreferences = remember { context.appGraph.exhPreferences }
-        val getFlatMetadataById: GetFlatMetadataById = remember { context.appGraph.getFlatMetadataById }
         val deleteFavoriteEntries: DeleteFavoriteEntries = remember { context.appGraph.deleteFavoriteEntries }
         val getExhFavoriteMangaWithMetadata: GetExhFavoriteMangaWithMetadata = remember { context.appGraph.getExhFavoriteMangaWithMetadata }
         val exhentaiEnabled by exhPreferences.enableExhentai.collectAsState()
@@ -173,7 +174,6 @@ object SettingsEhScreen : SearchableSettings {
                     updaterStatistics(
                         exhPreferences,
                         getExhFavoriteMangaWithMetadata,
-                        getFlatMetadataById,
                     ),
                 ),
             ),
@@ -1142,7 +1142,6 @@ object SettingsEhScreen : SearchableSettings {
     fun updaterStatistics(
         exhPreferences: ExhPreferences,
         getExhFavoriteMangaWithMetadata: GetExhFavoriteMangaWithMetadata,
-        getFlatMetadataById: GetFlatMetadataById,
     ): Preference.PreferenceItem.TextPreference {
         val context = LocalContext.current
         var dialogOpen by remember { mutableStateOf(false) }
@@ -1168,8 +1167,7 @@ object SettingsEhScreen : SearchableSettings {
 
                         val allMeta = getExhFavoriteMangaWithMetadata.await()
                             .mapNotNull {
-                                getFlatMetadataById.await(it.id)
-                                    ?.raise<EHentaiSearchMetadata>()
+                                it.memo.syMetadata()?.raiseMetadata(EHentaiSearchMetadata::class)
                             }
 
                         fun metaInRelativeDuration(duration: Duration): Int {

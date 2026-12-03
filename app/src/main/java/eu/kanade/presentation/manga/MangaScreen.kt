@@ -484,9 +484,7 @@ private fun MangaScreenSmallImpl(
                             appBarPadding = topPadding,
                             manga = state.manga,
                             source = remember { state.source },
-                            // SY -->
-                            mergedSources = state.mergedData?.sources,
-                            // SY <--
+                            sourceName = state.sourceName,
                             isStubSource = remember { state.source is StubSource },
                             onCoverClick = onCoverClicked,
                             doSearch = onSearch,
@@ -809,9 +807,7 @@ fun MangaScreenLargeImpl(
                             appBarPadding = contentPadding.calculateTopPadding(),
                             manga = state.manga,
                             source = remember { state.source },
-                            // SY -->
-                            mergedSources = state.mergedData?.sources,
-                            // SY <--
+                            sourceName = state.sourceName,
                             isStubSource = remember { state.source is StubSource },
                             onCoverClick = onCoverClicked,
                             doSearch = onSearch,

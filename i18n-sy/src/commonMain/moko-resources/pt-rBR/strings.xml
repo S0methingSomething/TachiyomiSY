@@ -188,8 +188,6 @@
     <string name="eh_autoscroll">Rolagem automática</string>
     <string name="eh_retry_all">Tentar tudo novamente</string>
     <string name="eh_boost_page">Impulsionar página</string>
-    <string name="eh_autoscroll_help">Sobre Rolagem automática</string>
-    <string name="eh_autoscroll_help_message">Role automaticamente para a próxima página no tempo definido. O tempo é em segundos.</string>
     <string name="eh_retry_all_help">Sobre Tentar tudo novamente</string>
     <string name="eh_retry_all_help_message">Readiciona todas as páginas falhada à fila de download.</string>
     <string name="eh_boost_page_help">Sobre Impulsionar página</string>
@@ -519,7 +517,6 @@
     <string name="merge_unknown_entry">ID de entrada desconhecida: %1$d</string>
     <string name="relation_preserialization">Pré-serialização</string>
     <string name="entry_merged">Entrada mesclada!</string>
-    <string name="eh_autoscroll_freq_invalid">Frequência inválida</string>
     <string name="delete_cbz_archive_password">Excluir senha do arquivo CBZ</string>
     <string name="center_margin_double_page">Adicionar à página dupla</string>
     <string name="eh_boost_boosted">Página atual impulsionada!</string>
@@ -582,4 +579,18 @@
     <string name="data_saver_stop_exclude">Parar de excluir da economia de dados</string>
     <string name="rec_processing_state">Processando entrada %1$d de %2$d</string>
     <string name="base_url">Url base</string>
+    <string name="action_stop">Pare</string>
+    <string name="eh_autoscroll_gestures_help_message">Rolagem automática ativada:\n• Toque para pausar ou retomar\n• Deslize para cima ou para baixo para ajustar a velocidade\n• Arraste com dois dedos para rolar manualmente\n• Deslize para os lados para parar\n\nRolagem automática desativada:\n• Deslize para os lados para iniciar\n\nFeche o menu de leitura para usar gestos.</string>
+    <string name="eh_autoscroll_gesture_toasts_help_message">Quando esta opção está ativada, o leitor exibe mensagens flutuantes (toast) após os gestos de rolagem automática executarem ações como iniciar, pausar, retomar, parar, alterar a velocidade ou navegar pelo capítulo. Quando esta opção está desativada, os gestos continuam funcionando da mesma forma, mas essas mensagens informativas não são exibidas.</string>
+    <string name="entry_description">Descrição</string>
+    <string name="entry_tags">Tags</string>
+    <string name="total_views">Visualizações totais</string>
+    <string name="total_downloads">Downloads totais</string>
+    <string name="merge_duplicate_chapters">Capítulos duplicados</string>
+    <string name="merge_dedupe_keep_all">Manter tudo</string>
+    <string name="merge_dedupe_priority">Prioridade</string>
+    <string name="merge_dedupe_most">Mais</string>
+    <string name="merge_dedupe_highest">Mais alto</string>
+    <string name="merge_dedupe_keep_all_summary">Mostre todos os capítulos de cada entrada, ordenados pela prioridade da entrada.</string>
+    <string name="merge_drag_to_set_priority">Segure para definir prioridade</string>
 </resources>

@@ -41,6 +41,7 @@ import eu.kanade.tachiyomi.util.system.workManager
 import exh.log.xLogE
 import exh.md.utils.FollowStatus
 import exh.md.utils.MdUtil
+import exh.metadata.metadata.toMemo
 import exh.source.LIBRARY_UPDATE_EXCLUDED_SOURCES
 import exh.source.MERGED_SOURCE_ID
 import exh.source.mangaDexSourceIds
@@ -58,6 +59,7 @@ import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import kotlinx.datetime.TimeZone
 import kotlinx.datetime.toLocalDateTime
+import kotlinx.serialization.json.JsonObject
 import logcat.LogPriority
 import mihon.app.di.AppGraph
 import mihon.app.di.appGraph
@@ -86,16 +88,15 @@ import tachiyomi.domain.manga.interactor.GetFavorites
 import tachiyomi.domain.manga.interactor.GetLibraryManga
 import tachiyomi.domain.manga.interactor.GetManga
 import tachiyomi.domain.manga.interactor.GetMergedMangaForDownloading
-import tachiyomi.domain.manga.interactor.InsertFlatMetadata
 import tachiyomi.domain.manga.interactor.NetworkToLocalManga
 import tachiyomi.domain.manga.model.Manga
+import tachiyomi.domain.manga.model.MangaUpdate
+import tachiyomi.domain.manga.repository.MangaRepository
 import tachiyomi.domain.source.model.SourceNotInstalledException
 import tachiyomi.domain.source.service.SourceManager
 import tachiyomi.domain.track.interactor.GetTracks
 import tachiyomi.domain.track.interactor.UpsertTrack
 import tachiyomi.i18n.MR
-import uy.kohesive.injekt.Injekt
-import uy.kohesive.injekt.api.get
 import java.io.File
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.TimeUnit
@@ -135,7 +136,7 @@ class LibraryUpdateWorker(private val context: Context, workerParams: WorkerPara
     // SY -->
     @Inject private lateinit var getFavorites: GetFavorites
 
-    @Inject private lateinit var insertFlatMetadata: InsertFlatMetadata
+    @Inject private lateinit var mangaRepository: MangaRepository
 
     @Inject private lateinit var networkToLocalManga: NetworkToLocalManga
 
@@ -577,8 +578,11 @@ class LibraryUpdateWorker(private val context: Context, workerParams: WorkerPara
                     fetchChapters = false,
                 )
 
-                metadata.mangaId = dbManga.id
-                insertFlatMetadata.await(metadata)
+                mangaRepository.update(
+                    MangaUpdate(dbManga.id) {
+                        memo = JsonObject(dbManga.memo + metadata.toMemo())
+                    },
+                )
             }
 
         notifier.cancelProgressNotification()
@@ -776,6 +780,7 @@ class LibraryUpdateWorker(private val context: Context, workerParams: WorkerPara
             workManager: WorkManager,
             category: Category? = null,
             // SY -->
+            syncPreferences: SyncPreferences,
             target: Target = Target.CHAPTERS,
             group: Int = LibraryGroup.BY_DEFAULT,
             groupExtra: String? = null,
@@ -798,11 +803,9 @@ class LibraryUpdateWorker(private val context: Context, workerParams: WorkerPara
 
             // SY -->
             // Always sync the data before library update if syncing is enabled.
-            val context = Injekt.get<Context>()
-            val syncPreferences: SyncPreferences = context.appGraph.syncPreferences
             if (syncPreferences.isSyncEnabled()) {
                 // Check if SyncDataJob is already running
-                if (SyncDataJob.isRunning(context)) {
+                if (workManager.isRunning(SyncDataJob.TAG_JOB)) {
                     // SyncDataJob is already running
                     return false
                 }

@@ -19,7 +19,6 @@ import eu.kanade.tachiyomi.core.security.PrivacyPreferences
 import eu.kanade.tachiyomi.core.security.SecurityPreferences
 import eu.kanade.tachiyomi.data.backup.create.BackupCreateWorker
 import eu.kanade.tachiyomi.data.backup.restore.BackupRestoreWorker
-import eu.kanade.tachiyomi.data.cache.ChapterCache
 import eu.kanade.tachiyomi.data.cache.CoverCache
 import eu.kanade.tachiyomi.data.cache.PagePreviewCache
 import eu.kanade.tachiyomi.data.download.DownloadCache
@@ -42,11 +41,12 @@ import eu.kanade.tachiyomi.ui.main.MainActivity
 import eu.kanade.tachiyomi.ui.reader.ReaderActivity
 import eu.kanade.tachiyomi.ui.reader.setting.ReaderPreferences
 import eu.kanade.tachiyomi.ui.setting.track.BaseOAuthLoginActivity
-import eu.kanade.tachiyomi.ui.webview.WebViewActivity
+import eu.kanade.tachiyomi.ui.setting.track.GoogleDriveLoginActivity
 import eu.kanade.tachiyomi.util.CrashLogUtil
 import eu.kanade.tachiyomi.util.storage.CbzCrypto
 import exh.debug.DebugFunctions
 import exh.eh.EHentaiUpdateWorker
+import exh.md.MangaDexLoginActivity
 import exh.pref.DelegateSourcePreferences
 import exh.pref.RecommendationPreferences
 import exh.source.ExhPreferences
@@ -59,6 +59,7 @@ import kotlinx.serialization.protobuf.ProtoBuf
 import mihon.core.metro.AppCoroutineScope
 import mihon.core.metro.IsDebugBuild
 import mihon.core.migration.Migration
+import mihon.data.cache.ChapterCache
 import mihon.domain.extension.interactor.GetExtensionStoreCountAsFlow
 import mihon.domain.extension.repository.ExtensionStoreRepository
 import nl.adaptivity.xmlutil.serialization.XML
@@ -73,7 +74,6 @@ import tachiyomi.domain.manga.interactor.DeleteFavoriteEntries
 import tachiyomi.domain.manga.interactor.GetAllManga
 import tachiyomi.domain.manga.interactor.GetExhFavoriteMangaWithMetadata
 import tachiyomi.domain.manga.interactor.GetFavorites
-import tachiyomi.domain.manga.interactor.GetFlatMetadataById
 import tachiyomi.domain.manga.interactor.GetManga
 import tachiyomi.domain.manga.interactor.ResetViewerFlags
 import tachiyomi.domain.source.service.SourceManager
@@ -91,7 +91,6 @@ interface AppGraph : ViewModelGraph {
     fun inject(app: App)
     fun inject(mainActivity: MainActivity)
     fun inject(readerActivity: ReaderActivity)
-    fun inject(webViewActivity: WebViewActivity)
     fun inject(baseOAuthLoginActivity: BaseOAuthLoginActivity)
     fun inject(libraryUpdateWorker: LibraryUpdateWorker)
     fun inject(metadataUpdateWorker: MetadataUpdateWorker)
@@ -108,6 +107,8 @@ interface AppGraph : ViewModelGraph {
     fun inject(eHentaiUpdateWorker: EHentaiUpdateWorker)
     fun inject(ehLoginActivity: EhLoginActivity)
     fun inject(interceptActivity: InterceptActivity)
+    fun inject(googleDriveLoginActivity: GoogleDriveLoginActivity)
+    fun inject(mangaDexLoginActivity: MangaDexLoginActivity)
     // SY <--
 
     val context: Context
@@ -143,7 +144,6 @@ interface AppGraph : ViewModelGraph {
     val getChaptersByMangaId: GetChaptersByMangaId
     val pagePreviewCache: PagePreviewCache
     val googleDriveService: GoogleDriveService
-    val getFlatMetadataById: GetFlatMetadataById
     val deleteFavoriteEntries: DeleteFavoriteEntries
     val getExhFavoriteMangaWithMetadata: GetExhFavoriteMangaWithMetadata
     val preferenceStore: PreferenceStore

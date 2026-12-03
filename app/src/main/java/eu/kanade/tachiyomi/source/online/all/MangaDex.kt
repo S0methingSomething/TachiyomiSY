@@ -48,6 +48,10 @@ import exh.md.utils.MdLang
 import exh.md.utils.MdUtil
 import exh.metadata.metadata.MangaDexSearchMetadata
 import exh.source.DelegatedHttpSource
+import kotlinx.coroutines.InternalCoroutinesApi
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.serialization.json.Json
 import okhttp3.Headers
 import okhttp3.OkHttpClient
 import okhttp3.Response
@@ -63,11 +67,9 @@ import kotlin.reflect.KClass
 class MangaDex(
     @Assisted delegate: HttpSource,
     val context: Context,
-    override val getMangaId: MetadataSource.GetMangaId,
-    override val insertFlatMetadata: MetadataSource.InsertFlatMetadata,
-    override val getFlatMetadataById: MetadataSource.GetFlatMetadataById,
     private val trackerManager: TrackerManager,
     private val trackPreferences: TrackPreferences,
+    private val json: Json,
 ) :
     DelegatedHttpSource(delegate),
     MetadataSource<MangaDexSearchMetadata, Triple<MangaDto, List<String>, StatisticsMangaDto>>,
@@ -93,12 +95,12 @@ class MangaDex(
         context.getSharedPreferences("source_$id", 0x0000)
     }
 
-    private val loginHelper = MangaDexLoginHelper(network.client, trackPreferences, mdList, mdList.interceptor)
-
     override val headers: Headers = delegate.headers.newBuilder()
         .removeAll("User-Agent")
         .add("User-Agent", "TachiyomiSY v${BuildConfig.VERSION_NAME} (${BuildConfig.APPLICATION_ID})")
         .build()
+
+    private val loginHelper = MangaDexLoginHelper(network.client, trackPreferences, mdList, mdList.interceptor, headers)
 
     override val baseHttpClient: OkHttpClient by lazy {
         delegate.client.newBuilder()
@@ -127,10 +129,8 @@ class MangaDex(
     }
     private val apiMangaParser by lazy {
         ApiMangaParser(
+            context,
             mdLang.lang,
-            getManga = getMangaId,
-            insertFlatMetadata = insertFlatMetadata,
-            getFlatMetadataById = getFlatMetadataById,
         )
     }
     private val followsHandler by lazy {
@@ -143,13 +143,13 @@ class MangaDex(
         SimilarHandler(mdLang.lang, mangadexService, similarService)
     }
     private val mangaPlusHandler by lazy {
-        MangaPlusHandler(network.client)
+        MangaPlusHandler(network.client, json)
     }
     private val comikeyHandler by lazy {
         ComikeyHandler(network.client, network.defaultUserAgentProvider())
     }
     private val bilibiliHandler by lazy {
-        BilibiliHandler(network.client)
+        BilibiliHandler(network.client, json)
     }
     private val azukHandler by lazy {
         AzukiHandler(network.client, network.defaultUserAgentProvider())
@@ -226,7 +226,6 @@ class MangaDex(
     override fun fetchMangaDetails(manga: SManga): Observable<SManga> {
         return mangaHandler.fetchMangaDetailsObservable(
             manga,
-            id,
             coverQuality(),
             tryUsingFirstVolumeCover(),
             altTitlesInDesc(),
@@ -249,9 +248,13 @@ class MangaDex(
         return pageHandler.fetchPageList(chapter, usePort443Only(), dataSaver(), delegate)
     }
 
+    @OptIn(InternalCoroutinesApi::class)
     override suspend fun getImage(page: Page, existingSize: Long): Response {
-        val call = pageHandler.getImageCall(page, existingSize)
-        return call?.awaitSuccess() ?: super.getImage(page, existingSize)
+        val call = pageHandler.getImageCall(page, existingSize) ?: return super.getImage(page, existingSize)
+        // Like HttpSource.getImage, cancelling the caller cancels the call, so a read stalled on the connection fails
+        // instead of waiting for the read timeout
+        currentCoroutineContext()[Job]?.invokeOnCompletion(onCancelling = true) { if (it != null) call.cancel() }
+        return call.awaitSuccess()
     }
 
     @Deprecated("Use the non-RxJava API instead", replaceWith = ReplaceWith("getImageUrl"))
@@ -357,7 +360,6 @@ class MangaDex(
     suspend fun getMangaMetadata(track: Track): SManga {
         return mangaHandler.getMangaMetadata(
             track,
-            id,
             coverQuality(),
             tryUsingFirstVolumeCover(),
             altTitlesInDesc(),

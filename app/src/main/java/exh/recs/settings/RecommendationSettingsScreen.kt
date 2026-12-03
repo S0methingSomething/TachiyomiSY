@@ -29,18 +29,18 @@ import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.unit.dp
-import cafe.adriel.voyager.navigator.LocalNavigator
-import cafe.adriel.voyager.navigator.currentOrThrow
+import androidx.navigation3.runtime.NavKey
 import eu.kanade.presentation.components.AppBar
 import eu.kanade.presentation.more.settings.widget.BasePreferenceWidget
 import eu.kanade.presentation.more.settings.widget.PreferenceGroupHeader
 import eu.kanade.presentation.more.settings.widget.PrefsHorizontalPadding
 import eu.kanade.presentation.more.settings.widget.TextPreferenceWidget
 import eu.kanade.presentation.more.settings.widget.TrailingWidgetBuffer
-import eu.kanade.presentation.util.Screen
 import exh.pref.RecommendationPreferences
 import exh.pref.RecommendationProviderConfig
+import kotlinx.serialization.Serializable
 import mihon.app.di.appGraph
+import mihon.core.navigation.LocalNavigator
 import mihon.icons.materialsymbols.MaterialSymbols
 import mihon.icons.materialsymbols.rounded.DragHandle
 import sh.calvin.reorderable.ReorderableCollectionItemScope
@@ -55,168 +55,168 @@ import tachiyomi.presentation.core.util.secondaryItemAlpha
 /**
  * SY-specific file
  */
-class RecommendationSettingsScreen : Screen() {
+@Serializable
+data object RecommendationSettingsRoute : NavKey
 
-    @Composable
-    override fun Content() {
-        val navigator = LocalNavigator.currentOrThrow
-        val context = LocalContext.current
-        val recommendationPreferences = remember { context.appGraph.recommendationPreferences }
-        val uiPreferences = remember { context.appGraph.uiPreferences }
+@Composable
+fun RecommendationSettingsScreen() {
+    val navigator = LocalNavigator.current
+    val context = LocalContext.current
+    val recommendationPreferences = remember { context.appGraph.recommendationPreferences }
+    val uiPreferences = remember { context.appGraph.uiPreferences }
 
-        val showHomeOnRecommendationsPref = uiPreferences.showHomeOnRecommendations
-        val showHomeOnRecommendations by showHomeOnRecommendationsPref.collectAsState()
-        val searchFullTitle by recommendationPreferences.keywordSearchFullTitle.collectAsState()
-        val searchOriginalTitle by recommendationPreferences.keywordSearchOriginalTitle.collectAsState()
-        val searchTitleWords by recommendationPreferences.keywordSearchTitleWords.collectAsState()
+    val showHomeOnRecommendationsPref = uiPreferences.showHomeOnRecommendations
+    val showHomeOnRecommendations by showHomeOnRecommendationsPref.collectAsState()
+    val searchFullTitle by recommendationPreferences.keywordSearchFullTitle.collectAsState()
+    val searchOriginalTitle by recommendationPreferences.keywordSearchOriginalTitle.collectAsState()
+    val searchTitleWords by recommendationPreferences.keywordSearchTitleWords.collectAsState()
 
-        val providerConfigsPref = recommendationPreferences.providers
-        val providerConfigs by providerConfigsPref.collectAsState()
+    val providerConfigsPref = recommendationPreferences.providers
+    val providerConfigs by providerConfigsPref.collectAsState()
 
-        val itemsState = remember { mutableStateListOf<RecommendationProviderConfig>() }
+    val itemsState = remember { mutableStateListOf<RecommendationProviderConfig>() }
 
-        LaunchedEffect(providerConfigs) {
-            if (itemsState != providerConfigs) {
-                itemsState.clear()
-                itemsState.addAll(providerConfigs)
-            }
-        }
-
-        val lazyListState = rememberLazyListState()
-        val haptic = LocalHapticFeedback.current
-        val reorderableState = rememberReorderableLazyListState(
-            lazyListState,
-            onMove = { from, to ->
-                // LazyColumn has a section header at index 0; provider items start at index 1.
-                val fromIndex = from.index - 1
-                val toIndex = to.index - 1
-                if (fromIndex in itemsState.indices && toIndex in itemsState.indices) {
-                    itemsState.add(toIndex, itemsState.removeAt(fromIndex))
-                }
-                haptic.performHapticFeedback(HapticFeedbackType.SegmentFrequentTick)
-            },
-        )
-
-        Scaffold(
-            topBar = { scrollBehavior ->
-                AppBar(
-                    title = stringResource(SYMR.strings.pref_recommendation_settings),
-                    scrollBehavior = scrollBehavior,
-                    navigateUp = navigator::pop,
-                )
-            },
-        ) { paddingValues ->
-            LazyColumn(
-                modifier = Modifier.fillMaxSize(),
-                state = lazyListState,
-                contentPadding = paddingValues,
-            ) {
-                item(key = "section_providers") {
-                    PreferenceGroupHeader(title = stringResource(SYMR.strings.rec_section_providers))
-                    Text(
-                        text = stringResource(SYMR.strings.rec_providers_order_hint),
-                        modifier = Modifier
-                            .padding(horizontal = PrefsHorizontalPadding)
-                            .secondaryItemAlpha(),
-                        style = MaterialTheme.typography.bodySmall,
-                    )
-                }
-                items(
-                    items = itemsState,
-                    key = { it.id },
-                ) { provider ->
-                    ReorderableItem(reorderableState, provider.id) {
-                        RecommendationProviderItem(
-                            provider = provider,
-                            onDragFinished = { providerConfigsPref.set(itemsState.toList()) },
-                            onToggleEnabled = { enabled ->
-                                val index = itemsState.indexOfFirst { it.id == provider.id }
-                                if (index != -1) {
-                                    itemsState[index] = itemsState[index].copy(enabled = enabled)
-                                    providerConfigsPref.set(itemsState.toList())
-                                }
-                            },
-                            onToggleAutoExpand = { enabled ->
-                                val index = itemsState.indexOfFirst { it.id == provider.id }
-                                if (index != -1) {
-                                    itemsState[index] = itemsState[index].copy(autoExpand = enabled)
-                                    providerConfigsPref.set(itemsState.toList())
-                                }
-                            },
-                        )
-                    }
-                }
-
-                item(key = "section_finding_suggestions") {
-                    PreferenceGroupHeader(title = stringResource(SYMR.strings.rec_section_finding_suggestions))
-                    Text(
-                        text = stringResource(SYMR.strings.rec_finding_suggestions_summary),
-                        modifier = Modifier
-                            .padding(horizontal = PrefsHorizontalPadding)
-                            .secondaryItemAlpha(),
-                        style = MaterialTheme.typography.bodySmall,
-                    )
-                }
-                item(key = "keyword_search_full_title") {
-                    SwitchRow(
-                        title = stringResource(SYMR.strings.rec_search_by_title),
-                        subtitle = stringResource(SYMR.strings.rec_search_by_title_example),
-                        checked = searchFullTitle,
-                        onCheckedChange = { recommendationPreferences.keywordSearchFullTitle.set(it) },
-                    )
-                }
-                item(key = "keyword_search_original_title") {
-                    SwitchRow(
-                        title = stringResource(SYMR.strings.rec_search_by_original_title),
-                        subtitle = stringResource(SYMR.strings.rec_search_by_original_title_example),
-                        checked = searchOriginalTitle,
-                        onCheckedChange = { recommendationPreferences.keywordSearchOriginalTitle.set(it) },
-                    )
-                }
-                item(key = "keyword_search_title_words") {
-                    SwitchRow(
-                        title = stringResource(SYMR.strings.rec_search_by_title_words),
-                        subtitle = stringResource(SYMR.strings.rec_search_by_title_words_example),
-                        checked = searchTitleWords,
-                        onCheckedChange = { recommendationPreferences.keywordSearchTitleWords.set(it) },
-                    )
-                }
-
-                item(key = "section_navigation") {
-                    PreferenceGroupHeader(title = stringResource(SYMR.strings.rec_section_navigation))
-                }
-                item(key = "home_button_preference") {
-                    SwitchRow(
-                        title = stringResource(SYMR.strings.pref_show_home_on_related_mangas),
-                        subtitle = stringResource(SYMR.strings.pref_show_home_on_related_mangas_summary),
-                        checked = showHomeOnRecommendations,
-                        onCheckedChange = { showHomeOnRecommendationsPref.set(it) },
-                    )
-                }
-            }
+    LaunchedEffect(providerConfigs) {
+        if (itemsState != providerConfigs) {
+            itemsState.clear()
+            itemsState.addAll(providerConfigs)
         }
     }
 
-    @Composable
-    private fun SwitchRow(
-        title: String,
-        subtitle: String?,
-        checked: Boolean,
-        onCheckedChange: (Boolean) -> Unit,
-    ) {
-        TextPreferenceWidget(
-            title = title,
-            subtitle = subtitle?.takeIf { it.isNotBlank() },
-            widget = {
-                Switch(
-                    checked = checked,
-                    onCheckedChange = onCheckedChange,
-                    modifier = Modifier.padding(start = TrailingWidgetBuffer),
+    val lazyListState = rememberLazyListState()
+    val haptic = LocalHapticFeedback.current
+    val reorderableState = rememberReorderableLazyListState(
+        lazyListState,
+        onMove = { from, to ->
+            // LazyColumn has a section header at index 0; provider items start at index 1.
+            val fromIndex = from.index - 1
+            val toIndex = to.index - 1
+            if (fromIndex in itemsState.indices && toIndex in itemsState.indices) {
+                itemsState.add(toIndex, itemsState.removeAt(fromIndex))
+            }
+            haptic.performHapticFeedback(HapticFeedbackType.SegmentFrequentTick)
+        },
+    )
+
+    Scaffold(
+        topBar = { scrollBehavior ->
+            AppBar(
+                title = stringResource(SYMR.strings.pref_recommendation_settings),
+                scrollBehavior = scrollBehavior,
+                navigateUp = navigator::pop,
+            )
+        },
+    ) { paddingValues ->
+        LazyColumn(
+            modifier = Modifier.fillMaxSize(),
+            state = lazyListState,
+            contentPadding = paddingValues,
+        ) {
+            item(key = "section_providers") {
+                PreferenceGroupHeader(title = stringResource(SYMR.strings.rec_section_providers))
+                Text(
+                    text = stringResource(SYMR.strings.rec_providers_order_hint),
+                    modifier = Modifier
+                        .padding(horizontal = PrefsHorizontalPadding)
+                        .secondaryItemAlpha(),
+                    style = MaterialTheme.typography.bodySmall,
                 )
-            },
-            onPreferenceClick = { onCheckedChange(!checked) },
-        )
+            }
+            items(
+                items = itemsState,
+                key = { it.id },
+            ) { provider ->
+                ReorderableItem(reorderableState, provider.id) {
+                    RecommendationProviderItem(
+                        provider = provider,
+                        onDragFinished = { providerConfigsPref.set(itemsState.toList()) },
+                        onToggleEnabled = { enabled ->
+                            val index = itemsState.indexOfFirst { it.id == provider.id }
+                            if (index != -1) {
+                                itemsState[index] = itemsState[index].copy(enabled = enabled)
+                                providerConfigsPref.set(itemsState.toList())
+                            }
+                        },
+                        onToggleAutoExpand = { enabled ->
+                            val index = itemsState.indexOfFirst { it.id == provider.id }
+                            if (index != -1) {
+                                itemsState[index] = itemsState[index].copy(autoExpand = enabled)
+                                providerConfigsPref.set(itemsState.toList())
+                            }
+                        },
+                    )
+                }
+            }
+
+            item(key = "section_finding_suggestions") {
+                PreferenceGroupHeader(title = stringResource(SYMR.strings.rec_section_finding_suggestions))
+                Text(
+                    text = stringResource(SYMR.strings.rec_finding_suggestions_summary),
+                    modifier = Modifier
+                        .padding(horizontal = PrefsHorizontalPadding)
+                        .secondaryItemAlpha(),
+                    style = MaterialTheme.typography.bodySmall,
+                )
+            }
+            item(key = "keyword_search_full_title") {
+                SwitchRow(
+                    title = stringResource(SYMR.strings.rec_search_by_title),
+                    subtitle = stringResource(SYMR.strings.rec_search_by_title_example),
+                    checked = searchFullTitle,
+                    onCheckedChange = { recommendationPreferences.keywordSearchFullTitle.set(it) },
+                )
+            }
+            item(key = "keyword_search_original_title") {
+                SwitchRow(
+                    title = stringResource(SYMR.strings.rec_search_by_original_title),
+                    subtitle = stringResource(SYMR.strings.rec_search_by_original_title_example),
+                    checked = searchOriginalTitle,
+                    onCheckedChange = { recommendationPreferences.keywordSearchOriginalTitle.set(it) },
+                )
+            }
+            item(key = "keyword_search_title_words") {
+                SwitchRow(
+                    title = stringResource(SYMR.strings.rec_search_by_title_words),
+                    subtitle = stringResource(SYMR.strings.rec_search_by_title_words_example),
+                    checked = searchTitleWords,
+                    onCheckedChange = { recommendationPreferences.keywordSearchTitleWords.set(it) },
+                )
+            }
+
+            item(key = "section_navigation") {
+                PreferenceGroupHeader(title = stringResource(SYMR.strings.rec_section_navigation))
+            }
+            item(key = "home_button_preference") {
+                SwitchRow(
+                    title = stringResource(SYMR.strings.pref_show_home_on_related_mangas),
+                    subtitle = stringResource(SYMR.strings.pref_show_home_on_related_mangas_summary),
+                    checked = showHomeOnRecommendations,
+                    onCheckedChange = { showHomeOnRecommendationsPref.set(it) },
+                )
+            }
+        }
     }
+}
+
+@Composable
+private fun SwitchRow(
+    title: String,
+    subtitle: String?,
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit,
+) {
+    TextPreferenceWidget(
+        title = title,
+        subtitle = subtitle?.takeIf { it.isNotBlank() },
+        widget = {
+            Switch(
+                checked = checked,
+                onCheckedChange = onCheckedChange,
+                modifier = Modifier.padding(start = TrailingWidgetBuffer),
+            )
+        },
+        onPreferenceClick = { onCheckedChange(!checked) },
+    )
 }
 
 @Composable

@@ -11,13 +11,13 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.unit.dp
-import cafe.adriel.voyager.navigator.LocalNavigator
 import eu.kanade.presentation.components.AppBar
 import eu.kanade.presentation.components.AppBarActions
 import eu.kanade.presentation.components.AppBarTitle
 import eu.kanade.presentation.components.DownloadDropdownMenu
 import eu.kanade.presentation.manga.DownloadAction
-import exh.recs.findRecommendationOriginScreen
+import exh.recs.findRecommendationOriginRoute
+import mihon.core.navigation.LocalNavigator
 import mihon.icons.materialsymbols.MaterialSymbols
 import mihon.icons.materialsymbols.rounded.Download
 import mihon.icons.materialsymbols.rounded.FilterList
@@ -61,13 +61,11 @@ fun MangaToolbar(
 ) {
     // SY -->
     val navigator = LocalNavigator.current
-    val originScreen = remember(navigator?.items) {
-        navigator?.findRecommendationOriginScreen()
-    }
+    val originScreen = findRecommendationOriginRoute(navigator.routes)
     val showHome = showHomeOnRecommendations && originScreen != null
     val onHomeClicked = {
         if (originScreen != null) {
-            navigator?.popUntil { it == originScreen }
+            navigator.popTo { it == originScreen }
         }
         Unit
     }

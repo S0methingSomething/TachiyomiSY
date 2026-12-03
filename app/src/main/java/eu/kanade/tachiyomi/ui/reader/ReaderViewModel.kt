@@ -3,7 +3,6 @@ package eu.kanade.tachiyomi.ui.reader
 import android.content.Context
 import android.net.Uri
 import androidx.annotation.ColorInt
-import androidx.annotation.IntRange
 import androidx.compose.runtime.Immutable
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
@@ -31,7 +30,6 @@ import eu.kanade.domain.sync.SyncPreferences
 import eu.kanade.domain.track.interactor.TrackChapter
 import eu.kanade.domain.track.service.TrackPreferences
 import eu.kanade.domain.ui.UiPreferences
-import eu.kanade.tachiyomi.data.cache.ChapterCache
 import eu.kanade.tachiyomi.data.cache.CoverCache
 import eu.kanade.tachiyomi.data.download.DownloadCache
 import eu.kanade.tachiyomi.data.download.DownloadManager
@@ -71,6 +69,8 @@ import eu.kanade.tachiyomi.util.storage.DiskUtil.MAX_FILE_NAME_BYTES
 import eu.kanade.tachiyomi.util.storage.cacheImageDir
 import eu.kanade.tachiyomi.util.system.activeNetworkState
 import exh.metadata.metadata.RaisedSearchMetadata
+import exh.metadata.metadata.raiseMetadata
+import exh.metadata.metadata.syMetadata
 import exh.source.MERGED_SOURCE_ID
 import exh.source.getMainSource
 import exh.source.isEhBasedManga
@@ -91,7 +91,6 @@ import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.launchIn
 import kotlinx.coroutines.flow.map
-import kotlinx.coroutines.flow.mapLatest
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.update
@@ -101,6 +100,7 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import logcat.LogPriority
 import mihon.core.metro.AppCoroutineScope
+import mihon.data.cache.ChapterCache
 import tachiyomi.core.common.preference.toggle
 import tachiyomi.core.common.util.system.ImageUtil
 import tachiyomi.core.common.util.system.logcat
@@ -115,7 +115,6 @@ import tachiyomi.domain.history.interactor.GetNextChapters
 import tachiyomi.domain.history.interactor.UpsertHistory
 import tachiyomi.domain.history.model.HistoryUpdate
 import tachiyomi.domain.library.service.LibraryPreferences
-import tachiyomi.domain.manga.interactor.GetFlatMetadataById
 import tachiyomi.domain.manga.interactor.GetManga
 import tachiyomi.domain.manga.interactor.GetMergedMangaById
 import tachiyomi.domain.manga.model.Manga
@@ -160,7 +159,6 @@ class ReaderViewModel(
     // SY -->
     private val syncPreferences: SyncPreferences,
     private val uiPreferences: UiPreferences,
-    private val getFlatMetadataById: GetFlatMetadataById,
     private val getMergedMangaById: GetMergedMangaById,
     private val getMergedChaptersByMangaId: GetMergedChaptersByMangaId,
     private val setReadStatus: SetReadStatus,
@@ -232,6 +230,10 @@ class ReaderViewModel(
      * The chapter loader for the loaded manga. It'll be null until [manga] is set.
      */
     private var loader: ChapterLoader? = null
+
+    /** The chapter of the page last selected, the only one that loads ahead. */
+    @Volatile
+    private var activeChapter: ReaderChapter? = null
 
     /**
      * The time the chapter was started reading
@@ -386,24 +388,6 @@ class ReaderViewModel(
         if (hasValidArgs) {
             viewModelScope.launch { init() }
         }
-
-        // SY -->
-        state.mapLatest { it.ehAutoscrollFreq }
-            .distinctUntilChanged()
-            .drop(1)
-            .onEach { text ->
-                val parsed = text.toDoubleOrNull()
-
-                if (parsed == null || parsed <= 0 || parsed > 9999) {
-                    readerPreferences.autoscrollInterval.set(-1f)
-                    mutableState.update { it.copy(isAutoScrollEnabled = false) }
-                } else {
-                    readerPreferences.autoscrollInterval.set(parsed.toFloat())
-                    mutableState.update { it.copy(isAutoScrollEnabled = true) }
-                }
-            }
-            .launchIn(viewModelScope)
-        // SY <--
     }
 
     override fun onCleared() {
@@ -438,18 +422,13 @@ class ReaderViewModel(
                 incognitoMode = getIncognitoState.await(manga.source)
                 // SY -->
                 val metadataSource = source.getMainSource<MetadataSource<*, *>>()
-                val metadata = if (metadataSource != null) {
-                    getFlatMetadataById.await(mangaId)?.raise(metadataSource.metaClass)
-                } else {
-                    null
-                }
+                val metadata = metadataSource?.let { manga.memo.syMetadata()?.raiseMetadata(it.metaClass) }
                 val mergedManga = if (source is MergedSource) {
                     getMergedMangaById.await(manga.id).associateBy { it.id }
                 } else {
                     emptyMap()
                 }
                 val relativeTime = uiPreferences.relativeTime.get()
-                val autoScrollFreq = readerPreferences.autoscrollInterval.get()
                 // SY <--
                 mutableState.update {
                     it.copy(
@@ -459,12 +438,6 @@ class ReaderViewModel(
                         meta = metadata,
                         mergedManga = mergedManga,
                         dateRelativeTime = relativeTime,
-                        ehAutoscrollFreq = if (autoScrollFreq == -1f) {
-                            ""
-                        } else {
-                            autoScrollFreq.toString()
-                        },
-                        isAutoScrollEnabled = autoScrollFreq != -1f,
                         /* SY <-- */
                     )
                 }
@@ -477,6 +450,7 @@ class ReaderViewModel(
                     chapterCache = chapterCache,
                     appScope = appScope,
                     canLoadAhead = ::canLoadAhead,
+                    isBeingRead = { it === activeChapter },
                     manga = manga,
                     source = source,
                     // SY -->
@@ -691,12 +665,6 @@ class ReaderViewModel(
         eventChannel.trySend(Event.ReloadViewerChapters)
     }
 
-    fun onViewerLoaded(viewer: Viewer?) {
-        mutableState.update {
-            it.copy(viewer = viewer)
-        }
-    }
-
     /**
      * Called every time a page changes on the reader. Used to mark the flag of chapters being
      * read, update tracking services, enqueue downloaded chapter deletion, and updating the active chapter if this
@@ -714,6 +682,8 @@ class ReaderViewModel(
 
         val selectedChapter = page.chapter
         val pages = selectedChapter.pages ?: return
+        activeChapter = selectedChapter
+        selectedChapter.pageLoader?.onPageSelected(page)
 
         // Save last page read and mark as read if needed
         updateChapterProgress(selectedChapter, page/* SY --> */, hasExtraPage/* SY <-- */)
@@ -740,7 +710,7 @@ class ReaderViewModel(
         val nextChapter = state.value.viewerChapters?.nextChapter?.chapter ?: return
 
         // SY -->
-        val mangas = state.value.mergedManga ?: mapOf(manga.id to manga)
+        val mangas = state.value.mergedManga?.takeIf { it.isNotEmpty() } ?: mapOf(manga.id to manga)
         val nextChapterManga = mangas[nextChapter.mangaId] ?: return
         // SY <--
 
@@ -1190,18 +1160,6 @@ class ReaderViewModel(
         mutableState.update { it.copy(doublePages = doublePages) }
     }
 
-    fun openAutoScrollHelpDialog() {
-        mutableState.update { it.copy(dialog = Dialog.AutoScrollHelp) }
-    }
-
-    fun openAutoScrollGesturesHelpDialog() {
-        mutableState.update { it.copy(dialog = Dialog.AutoScrollGesturesHelp) }
-    }
-
-    fun openAutoScrollGestureToastsHelpDialog() {
-        mutableState.update { it.copy(dialog = Dialog.AutoScrollGestureToastsHelp) }
-    }
-
     fun openBoostPageHelp() {
         mutableState.update { it.copy(dialog = Dialog.BoostPageHelp) }
     }
@@ -1209,19 +1167,7 @@ class ReaderViewModel(
     fun openRetryAllHelp() {
         mutableState.update { it.copy(dialog = Dialog.RetryAllHelp) }
     }
-
-    fun toggleAutoScroll(enabled: Boolean) {
-        mutableState.update { it.copy(autoScroll = enabled) }
-    }
-
-    fun setAutoScrollFrequency(frequency: String) {
-        mutableState.update { it.copy(ehAutoscrollFreq = frequency) }
-    }
     // SY <--
-
-    fun showLoadingDialog() {
-        mutableState.update { it.copy(dialog = Dialog.Loading) }
-    }
 
     fun openReadingModeSelectDialog() {
         mutableState.update { it.copy(dialog = Dialog.ReadingModeSelect) }
@@ -1241,10 +1187,6 @@ class ReaderViewModel(
 
     fun closeDialog() {
         mutableState.update { it.copy(dialog = null) }
-    }
-
-    fun setBrightnessOverlayValue(value: Int) {
-        mutableState.update { it.copy(brightnessOverlayValue = value) }
     }
 
     /**
@@ -1299,9 +1241,9 @@ class ReaderViewModel(
     }
 
     // SY -->
-    fun saveImages() {
+    fun saveImages(viewer: Viewer?) {
         val (firstPage, secondPage) = (state.value.dialog as? Dialog.PageActions ?: return)
-        val viewer = state.value.viewer as? PagerViewer ?: return
+        val viewer = viewer as? PagerViewer ?: return
         val isLTR = (viewer !is R2LPagerViewer) xor (viewer.config.invertDoublePages)
         val bg = viewer.config.pageCanvasColor
 
@@ -1419,9 +1361,9 @@ class ReaderViewModel(
     }
 
     // SY -->
-    fun shareImages(copyToClipboard: Boolean) {
+    fun shareImages(viewer: Viewer?, copyToClipboard: Boolean) {
         val (firstPage, secondPage) = (state.value.dialog as? Dialog.PageActions ?: return)
-        val viewer = state.value.viewer as? PagerViewer ?: return
+        val viewer = viewer as? PagerViewer ?: return
         val isLTR = (viewer !is R2LPagerViewer) xor (viewer.config.invertDoublePages)
         val bg = viewer.config.pageCanvasColor
 
@@ -1552,15 +1494,8 @@ class ReaderViewModel(
         val bookmarked: Boolean = false,
         val isLoadingAdjacentChapter: Boolean = false,
         val currentPage: Int = -1,
-
-        /**
-         * Viewer used to display the pages (pager, webtoon, ...).
-         */
-        val viewer: Viewer? = null,
         val dialog: Dialog? = null,
         val menuVisible: Boolean = false,
-        @IntRange(from = -100, to = 100) val brightnessOverlayValue: Int = 0,
-
         // SY -->
         val currentPageText: String = "",
         val meta: RaisedSearchMetadata? = null,
@@ -1571,9 +1506,6 @@ class ReaderViewModel(
         val indexChapterToShift: Long? = null,
         val doublePages: Boolean = false,
         val dateRelativeTime: Boolean = true,
-        val autoScroll: Boolean = false,
-        val isAutoScrollEnabled: Boolean = false,
-        val ehAutoscrollFreq: String = "",
         // SY <--
     ) {
         val currentChapter: ReaderChapter?
@@ -1584,7 +1516,6 @@ class ReaderViewModel(
     }
 
     sealed interface Dialog {
-        data object Loading : Dialog
         data object Settings : Dialog
         data object ReadingModeSelect : Dialog
         data object OrientationModeSelect : Dialog
@@ -1599,9 +1530,6 @@ class ReaderViewModel(
         ) : Dialog
 
         // SY -->
-        data object AutoScrollHelp : Dialog
-        data object AutoScrollGesturesHelp : Dialog
-        data object AutoScrollGestureToastsHelp : Dialog
         data object RetryAllHelp : Dialog
         data object BoostPageHelp : Dialog
         // SY <--

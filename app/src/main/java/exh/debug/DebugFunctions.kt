@@ -11,6 +11,9 @@ import eu.kanade.tachiyomi.source.online.all.NHentai
 import eu.kanade.tachiyomi.util.system.workManager
 import exh.eh.EHentaiUpdateWorker
 import exh.metadata.metadata.EHentaiSearchMetadata
+import exh.metadata.metadata.raiseMetadata
+import exh.metadata.metadata.syMetadata
+import exh.metadata.metadata.toMemo
 import exh.source.EH_SOURCE_ID
 import exh.source.EXH_SOURCE_ID
 import exh.source.nHentaiSourceIds
@@ -29,13 +32,11 @@ import tachiyomi.domain.eh.repository.EhRepository
 import tachiyomi.domain.manga.interactor.GetAllManga
 import tachiyomi.domain.manga.interactor.GetExhFavoriteMangaWithMetadata
 import tachiyomi.domain.manga.interactor.GetFavorites
-import tachiyomi.domain.manga.interactor.GetFlatMetadataById
-import tachiyomi.domain.manga.interactor.GetSearchMetadata
-import tachiyomi.domain.manga.interactor.InsertFlatMetadata
+import tachiyomi.domain.manga.model.MangaUpdate
+import tachiyomi.domain.manga.repository.FavoritesEntryRepository
+import tachiyomi.domain.manga.repository.MangaRepository
 import tachiyomi.domain.search.repository.SavedSearchRepository
 import tachiyomi.domain.source.service.SourceManager
-import uy.kohesive.injekt.Injekt
-import uy.kohesive.injekt.api.get
 import java.util.UUID
 
 /**
@@ -50,11 +51,10 @@ class DebugFunctions(
     private val sourceManager: SourceManager,
     private val updateMangaFromRemote: UpdateMangaFromRemote,
     private val getFavorites: GetFavorites,
-    private val getFlatMetadataById: GetFlatMetadataById,
-    private val insertFlatMetadata: InsertFlatMetadata,
+    private val mangaRepository: MangaRepository,
     private val getExhFavoriteMangaWithMetadata: GetExhFavoriteMangaWithMetadata,
-    private val getSearchMetadata: GetSearchMetadata,
     private val getAllManga: GetAllManga,
+    private val favoritesEntryRepository: FavoritesEntryRepository,
 ) {
 
     fun forceUpgradeMigration(): Boolean {
@@ -75,12 +75,13 @@ class DebugFunctions(
 
     fun resetAgedFlagInEXHManga() {
         runBlocking {
-            getExhFavoriteMangaWithMetadata.await().forEach { manga ->
-                val meta = getFlatMetadataById.await(manga.id)?.raise<EHentaiSearchMetadata>() ?: return@forEach
+            val updates = getExhFavoriteMangaWithMetadata.await().mapNotNull { manga ->
+                val meta = manga.memo.syMetadata()?.raiseMetadata(EHentaiSearchMetadata::class) ?: return@mapNotNull null
                 // remove age flag
                 meta.aged = false
-                insertFlatMetadata.await(meta)
+                MangaUpdate(manga.id) { memo = meta.toMemo() }
             }
+            mangaRepository.updateAll(updates)
         }
     }
     private val throttleManager = ThrottleManager()
@@ -117,7 +118,7 @@ class DebugFunctions(
     fun getEHMangaListWithAgedFlagInfo(): String {
         return runBlocking {
             getExhFavoriteMangaWithMetadata.await().map { manga ->
-                val meta = getFlatMetadataById.await(manga.id)?.raise<EHentaiSearchMetadata>() ?: return@map
+                val meta = manga.memo.syMetadata()?.raiseMetadata(EHentaiSearchMetadata::class) ?: return@map
                 "Aged: ${meta.aged}\t Title: ${manga.title}"
             }
         }.joinToString(",\n")
@@ -127,8 +128,7 @@ class DebugFunctions(
         return runBlocking {
             getExhFavoriteMangaWithMetadata.await()
                 .count { manga ->
-                    val meta = getFlatMetadataById.await(manga.id)
-                        ?.raise<EHentaiSearchMetadata>()
+                    val meta = manga.memo.syMetadata()?.raiseMetadata(EHentaiSearchMetadata::class)
                         ?: return@count false
                     meta.aged
                 }
@@ -145,12 +145,17 @@ class DebugFunctions(
 
     fun countMangaInDatabase() = runBlocking { getAllManga.await() }.size
 
-    fun countMetadataInDatabase() = runBlocking { getSearchMetadata.await().size }
+    fun countMetadataInDatabase() = runBlocking { getAllManga.await().count { it.memo.syMetadata() != null } }
 
     fun countMangaInLibraryWithMissingMetadata() = runBlocking {
         getAllManga.await().count {
-            it.favorite && getSearchMetadata.await(it.id) == null
+            it.favorite && it.memo.syMetadata() == null
         }
+    }
+
+    fun healEhFavoritesAlternatives(): String {
+        val deleted = runBlocking { favoritesEntryRepository.healAlternatives() }
+        return "Deleted $deleted corrupted alternative rows"
     }
 
     fun clearSavedSearches() = runBlocking { savedSearchRepository.deleteAll() }
@@ -327,12 +332,10 @@ class DebugFunctions(
     fun exportProtobufScheme() = ProtoBufSchemaGenerator.generateSchemaText(Backup.serializer().descriptor)
 
     fun killSyncJobs() {
-        val context = Injekt.get<Context>()
         context.appGraph.appScope.launch { SyncDataJob.stop(context) }
     }
 
     fun killLibraryJobs() {
-        val context = Injekt.get<Context>()
         context.appGraph.appScope.launch { LibraryUpdateWorker.stop(context) }
     }
 }

@@ -24,6 +24,7 @@ import dev.zacsweers.metrox.viewmodel.ManualViewModelAssistedFactoryKey
 import eu.kanade.core.preference.asState
 import eu.kanade.core.util.addOrRemove
 import eu.kanade.core.util.insertSeparators
+import eu.kanade.domain.base.BasePreferences
 import eu.kanade.domain.chapter.interactor.GetAvailableScanlators
 import eu.kanade.domain.chapter.interactor.SetReadStatus
 import eu.kanade.domain.manga.interactor.GetExcludedScanlators
@@ -68,7 +69,8 @@ import exh.eh.EHentaiUpdateHelper
 import exh.log.xLogD
 import exh.md.utils.FollowStatus
 import exh.metadata.metadata.RaisedSearchMetadata
-import exh.metadata.metadata.base.FlatMetadata
+import exh.metadata.metadata.raiseMetadata
+import exh.metadata.metadata.syMetadata
 import exh.pref.RecommendationPreferences
 import exh.recs.RecommendationCache
 import exh.recs.components.RecommendationPreviewState
@@ -140,7 +142,6 @@ import tachiyomi.domain.chapter.service.getChapterSort
 import tachiyomi.domain.chapter.service.missingChaptersCount
 import tachiyomi.domain.library.service.LibraryPreferences
 import tachiyomi.domain.manga.interactor.GetDuplicateLibraryManga
-import tachiyomi.domain.manga.interactor.GetFlatMetadataById
 import tachiyomi.domain.manga.interactor.GetManga
 import tachiyomi.domain.manga.interactor.GetMangaWithChapters
 import tachiyomi.domain.manga.interactor.GetMergedEntriesById
@@ -175,6 +176,8 @@ class MangaViewModel(
     // SY -->
     @Assisted val smartSearched: Boolean,
     // SY <--
+    private val basePreferences: BasePreferences,
+    private val sourcePreferences: SourcePreferences,
     private val libraryPreferences: LibraryPreferences,
     trackPreferences: TrackPreferences,
     readerPreferences: ReaderPreferences,
@@ -191,7 +194,6 @@ class MangaViewModel(
     private val getMergedMangaById: GetMergedMangaById,
     private val getMergedEntriesById: GetMergedEntriesById,
     private val smartSearchMerge: SmartSearchMerge,
-    private val getFlatMetadata: GetFlatMetadataById,
     private val getPagePreviews: GetPagePreviews,
     private val upsertTrack: UpsertTrack,
     private val setMangaUserInfo: SetMangaUserInfo,
@@ -412,9 +414,9 @@ class MangaViewModel(
         downloadCache.changes.pausedWhileUnsubscribed(),
         downloadManager.queueState.pausedWhileUnsubscribed(),
         // SY -->
-        combine(getFlatMetadata.subscribe(mangaId).distinctUntilChanged(), mergedData, mangaInfoEdits, ::Triple),
+        combine(mergedData, mangaInfoEdits, ::Pair),
         // SY <--
-    ) { (manga, chapters), _, _, /* SY --> */ (flatMetadata, mergedData, mangaInfoEdits) /* SY <-- */ ->
+    ) { (manga, chapters), _, _, /* SY --> */ (mergedData, mangaInfoEdits) /* SY <-- */ ->
         // SY -->
         @Suppress("NAME_SHADOWING")
         val manga = if (mangaInfoEdits > 0) {
@@ -429,9 +431,10 @@ class MangaViewModel(
         MangaAndChapters(
             manga = manga,
             source = source,
+            sourceName = source.getNameForMangaInfo(sourcePreferences, /* SY --> */ mergedData?.sources /* SY <-- */),
             chapters = chapters.toChapterListItems(manga /* SY --> */, mergedData /* SY <-- */),
             // SY -->
-            meta = raiseMetadata(flatMetadata, source),
+            meta = raiseMetadata(manga, source),
             mergedData = mergedData,
             // SY <--
         )
@@ -501,18 +504,20 @@ class MangaViewModel(
         mangaAndChapters,
         scanlators,
         trackers,
-        combine(selectedChapterIds, queuedDownloadStates.pausedWhileUnsubscribed(), ::Pair),
+        // SY: downloadedOnly rides with the selection, the last slot holds the page previews
+        combine(selectedChapterIds, queuedDownloadStates.pausedWhileUnsubscribed(), basePreferences.downloadedOnly.changes(), ::Triple),
         combine(dialog, isRefreshingData, /* SY --> */ pagePreviewsState /* SY <-- */, ::Triple),
     ) {
             mangaAndChapters,
             (availableScanlators, excludedScanlators),
             (trackingCount, hasLoggedInTrackers),
-            (selectedIds, downloads),
+            (selectedIds, downloads, downloadedOnly),
             (dialog, isRefreshingData, /* SY --> */ pagePreviewsState /* SY <-- */),
         ->
         State.Success(
             manga = mangaAndChapters.manga,
             source = mangaAndChapters.source,
+            sourceName = mangaAndChapters.sourceName,
             isFromSource = isFromSource,
             chapters = mangaAndChapters.chapters.map { item ->
                 val downloadState = downloads[item.id]
@@ -530,6 +535,7 @@ class MangaViewModel(
             isRefreshingData = isRefreshingData,
             dialog = dialog,
             hideMissingChapters = hideMissingChapters,
+            downloadedOnly = downloadedOnly,
             // SY -->
             meta = mangaAndChapters.meta,
             mergedData = mangaAndChapters.mergedData,
@@ -587,7 +593,9 @@ class MangaViewModel(
             val manga = loadedState.manga
             // SY -->
             if (loadedState.source.getMainSource() is PagePreviewSource) {
-                getPagePreviews(manga, loadedState.source)
+                if (loadedState.chapters.isNotEmpty()) {
+                    getPagePreviews(manga, loadedState.source)
+                }
             } else {
                 pagePreviewsState.value = PagePreviewState.Unused
             }
@@ -669,6 +677,11 @@ class MangaViewModel(
             if (manualFetch) {
                 downloadNewChapters(update.newChapters)
             }
+            // SY -->
+            if (fetchChapters) {
+                getPagePreviews(manga, sourceManager.getOrStub(manga.source), refresh = true)
+            }
+            // SY <--
         } catch (_: CancellationException) {
             // ignore
         } catch (e: Exception) {
@@ -686,13 +699,9 @@ class MangaViewModel(
     }
 
     // SY -->
-    private fun raiseMetadata(flatMetadata: FlatMetadata?, source: Source): RaisedSearchMetadata? {
-        return if (flatMetadata != null) {
-            val metaClass = source.getMainSource<MetadataSource<*, *>>()?.metaClass
-            if (metaClass != null) flatMetadata.raise(metaClass) else null
-        } else {
-            null
-        }
+    private fun raiseMetadata(manga: Manga, source: Source): RaisedSearchMetadata? {
+        val metaClass = source.getMainSource<MetadataSource<*, *>>()?.metaClass ?: return null
+        return manga.memo.syMetadata()?.raiseMetadata(metaClass)
     }
 
     fun updateMangaInfo(
@@ -1035,7 +1044,7 @@ class MangaViewModel(
                 chapter = chapter,
                 downloadState = downloadState,
                 // SY -->
-                sourceName = source?.getNameForMangaInfo(),
+                sourceName = source?.getNameForMangaInfo(sourcePreferences),
                 showScanlator = !isExhManga,
                 // SY <--
             )
@@ -1043,9 +1052,9 @@ class MangaViewModel(
     }
 
     // SY -->
-    private fun getPagePreviews(manga: Manga, source: Source) {
+    private fun getPagePreviews(manga: Manga, source: Source, refresh: Boolean = false) {
         viewModelScope.launch(Dispatchers.IO) {
-            when (val result = getPagePreviews.await(manga, source, 1)) {
+            when (val result = getPagePreviews.await(manga, source, 1, refresh)) {
                 is GetPagePreviews.Result.Error -> pagePreviewsState.value = PagePreviewState.Error(result.error)
                 is GetPagePreviews.Result.Success ->
                     pagePreviewsState.value = PagePreviewState.Success(result.pagePreviews)
@@ -1182,7 +1191,7 @@ class MangaViewModel(
      */
     fun getNextUnreadChapter(): Chapter? {
         val successState = successState ?: return null
-        return successState.chapters.getNextUnread(successState.manga)
+        return successState.chapters.getNextUnread(successState.manga, successState.downloadedOnly)
     }
 
     private fun getUnreadChapters(): List<Chapter> {
@@ -1624,7 +1633,6 @@ class MangaViewModel(
         // SY <--
 
         data object SettingsSheet : Dialog
-        data object TrackSheet : Dialog
         data object FullCover : Dialog
     }
 
@@ -1638,10 +1646,6 @@ class MangaViewModel(
 
     fun showSettingsDialog() {
         dialog.value = Dialog.SettingsSheet
-    }
-
-    fun showTrackDialog() {
-        dialog.value = Dialog.TrackSheet
     }
 
     fun showCoverDialog() {
@@ -1673,6 +1677,7 @@ class MangaViewModel(
     private data class MangaAndChapters(
         val manga: Manga,
         val source: Source,
+        val sourceName: String,
         val chapters: List<ChapterList.Item>,
         // SY -->
         val meta: RaisedSearchMetadata?,
@@ -1688,6 +1693,7 @@ class MangaViewModel(
         data class Success(
             val manga: Manga,
             val source: Source,
+            val sourceName: String,
             val isFromSource: Boolean,
             val chapters: List<ChapterList.Item>,
             val availableScanlators: Set<String>,
@@ -1697,6 +1703,7 @@ class MangaViewModel(
             val isRefreshingData: Boolean = false,
             val dialog: MangaViewModel.Dialog? = null,
             val hideMissingChapters: Boolean = false,
+            val downloadedOnly: Boolean = false,
             // SY -->
             val meta: RaisedSearchMetadata?,
             val mergedData: MergedMangaData?,
@@ -1768,7 +1775,7 @@ class MangaViewModel(
                 get() = excludedScanlators.intersect(availableScanlators).isNotEmpty()
 
             val filterActive: Boolean
-                get() = scanlatorFilterActive || manga.chaptersFiltered()
+                get() = scanlatorFilterActive || manga.chaptersFiltered(downloadedOnly)
 
             /**
              * Applies the view filters to the list of chapters obtained from the database.
@@ -1777,7 +1784,7 @@ class MangaViewModel(
             private fun List<ChapterList.Item>.applyFilters(manga: Manga): Sequence<ChapterList.Item> {
                 val isLocalManga = manga.isLocal()
                 val unreadFilter = manga.unreadFilter
-                val downloadedFilter = manga.downloadedFilter
+                val downloadedFilter = manga.downloadedFilter(downloadedOnly)
                 val bookmarkedFilter = manga.bookmarkedFilter
                 val chapterSort = getChapterSort(manga)
                 return asSequence()

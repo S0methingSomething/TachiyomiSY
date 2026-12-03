@@ -3,7 +3,6 @@ package eu.kanade.tachiyomi.ui.reader.loader
 import android.content.Context
 import eu.kanade.domain.chapter.model.toSChapter
 import eu.kanade.domain.source.service.SourcePreferences
-import eu.kanade.tachiyomi.data.cache.ChapterCache
 import eu.kanade.tachiyomi.data.download.DownloadManager
 import eu.kanade.tachiyomi.data.download.DownloadProvider
 import eu.kanade.tachiyomi.source.Source
@@ -17,6 +16,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import mihon.core.archive.archiveReader
 import mihon.core.archive.epubReader
+import mihon.data.cache.ChapterCache
 import tachiyomi.core.common.i18n.stringResource
 import tachiyomi.core.common.util.system.logcat
 import tachiyomi.domain.manga.model.Manga
@@ -36,6 +36,7 @@ class ChapterLoader(
     private val chapterCache: ChapterCache,
     private val appScope: CoroutineScope,
     private val canLoadAhead: () -> Boolean,
+    private val isBeingRead: (ReaderChapter) -> Boolean,
     private val manga: Manga,
     private val source: Source,
     // SY -->
@@ -63,15 +64,8 @@ class ChapterLoader(
                 val loader = getPageLoader(chapter)
                 chapter.pageLoader = loader
 
-                val pages = loader.getPages()
-                    .onEach { it.chapter = chapter }
-
-                if (pages.isEmpty()) {
-                    throw Exception(context.stringResource(MR.strings.page_list_empty_error))
-                }
-
                 // If the chapter is partially read, set the starting page to the last the user read
-                // otherwise use the requested page.
+                // otherwise use the requested page. Before getPages, which starts loading from it.
                 if (!chapter.chapter.read /* SY --> */ ||
                     readerPrefs
                         .preserveReadingPosition
@@ -79,6 +73,13 @@ class ChapterLoader(
                     page != null /* SY <-- */
                 ) {
                     chapter.requestedPage = /* SY --> */ page ?: /* SY <-- */ chapter.chapter.lastPageRead
+                }
+
+                val pages = loader.getPages()
+                    .onEach { it.chapter = chapter }
+
+                if (pages.isEmpty()) {
+                    throw Exception(context.stringResource(MR.strings.page_list_empty_error))
                 }
 
                 chapter.state = ReaderChapter.State.Loaded(pages)
@@ -138,6 +139,7 @@ class ChapterLoader(
                         chapterCache,
                         appScope,
                         canLoadAhead,
+                        { isBeingRead(chapter) },
                         sourcePreferences,
                     )
                     source is LocalSource -> source.getFormat(chapter.chapter.toSChapter()).let { format ->
@@ -152,13 +154,13 @@ class ChapterLoader(
             }
             // SY <--
             isDownloaded -> DownloadPageLoader(
+                context,
                 chapter,
                 manga,
                 source,
                 downloadManager,
                 downloadProvider,
                 // SY -->
-                context,
                 readerPrefs,
                 cbzCrypto,
                 // SY <--
@@ -176,6 +178,7 @@ class ChapterLoader(
                 chapterCache,
                 appScope,
                 canLoadAhead,
+                { isBeingRead(chapter) },
                 // SY -->
                 sourcePreferences,
                 // SY <--

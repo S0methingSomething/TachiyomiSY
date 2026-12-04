@@ -81,6 +81,9 @@ class UpdatesViewModel(
     private val updateChapter: UpdateChapter,
     private val setReadStatus: SetReadStatus,
     private val getUpdates: GetUpdates,
+    // SY -->
+    private val contentFilter: exh.policy.ContentFilter,
+    // SY <--
     private val getManga: GetManga,
     private val getChapter: GetChapter,
     private val libraryPreferences: LibraryPreferences,
@@ -185,7 +188,11 @@ class UpdatesViewModel(
                     includedCategories = it.filterIncludedCategories,
                     excludedCategories = it.filterExcludedCategories,
                 ).distinctUntilChanged()
-            },
+            }
+            // SY -->
+            .combine(contentFilter.preferences.enabled.changes()) { updates, _ -> updates }
+            .combine(contentFilter.preferences.excludedTags.changes()) { updates, _ -> updates },
+        // SY <--
         downloadCache.changes.pausedWhileUnsubscribed(),
         downloadManager.queueState.pausedWhileUnsubscribed(),
         // needed for Kotlin filters (downloaded)
@@ -194,6 +201,9 @@ class UpdatesViewModel(
         },
     ) { updates, _, _, itemPreferences ->
         updates
+            // SY -->
+            .filter { contentFilter.allowsId(it.mangaId) }
+            // SY <--
             .toUpdateItems()
             .applyFilters(itemPreferences)
     }

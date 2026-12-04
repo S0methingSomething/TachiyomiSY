@@ -59,7 +59,7 @@ class RecommendationConsumersTest {
 
     @Test
     fun `preview overview and browser reuse one completed website request and empty refresh clears preview`() = runTest {
-        val repository = RecommendationRepository(backgroundScope, materialize)
+        val repository = RecommendationRepository(backgroundScope, materialize, disabledContentFilter())
         var calls = 0
         var result = page
         val request = RecommendationRequest(seed, website) { _, _ ->
@@ -115,7 +115,7 @@ class RecommendationConsumersTest {
 
     @Test
     fun `changed title selects new seed and cancelled screen cannot publish into replacement`() = runTest {
-        val repository = RecommendationRepository(backgroundScope, materialize)
+        val repository = RecommendationRepository(backgroundScope, materialize, disabledContentFilter())
         val oldGate = CompletableDeferred<Unit>()
         val old = RecommendationRequest(seed, website) { _, _ ->
             oldGate.await()
@@ -154,7 +154,7 @@ class RecommendationConsumersTest {
         every { registry.observeRequests(any(), any()) } returns flowOf(listOf(a, b))
         val model = RecommendsViewModel(
             RecommendsArgs.SingleSourceManga(1, 7), mockk(), manga, registry,
-            RecommendationRepository(backgroundScope, materialize),
+            RecommendationRepository(backgroundScope, materialize, disabledContentFilter()),
         )
         try {
             runCurrent()

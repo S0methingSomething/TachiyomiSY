@@ -13,10 +13,12 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
@@ -74,6 +76,7 @@ sealed interface RecommendationLoadState {
 class RecommendationRepository(
     @AppCoroutineScope appScope: CoroutineScope,
     private val networkToLocalManga: NetworkToLocalManga,
+    private val contentFilter: exh.policy.ContentFilter,
 ) {
     private val scope = CoroutineScope(appScope.coroutineContext + SupervisorJob(appScope.coroutineContext[Job]))
     private val lock = Any()
@@ -116,7 +119,25 @@ class RecommendationRepository(
             current
         }
         try {
-            emitAll(entry.state.filterNotNull())
+            emitAll(
+                entry.state.filterNotNull()
+                    .combine(contentFilter.preferences.enabled.changes().onStart { emit(contentFilter.preferences.enabled.get()) }) { state, _ -> state }
+                    .combine(contentFilter.preferences.excludedTags.changes().onStart { emit(contentFilter.preferences.excludedTags.get()) }) { state, _ ->
+                        if (state is RecommendationLoadState.Success) {
+                            val page = state.page
+                            RecommendationLoadState.Success(
+                                page.copy(
+                                    items = page.items.filter { contentFilter.allows(it.manga) },
+                                    batches = page.batches.map { batch ->
+                                        batch.copy(items = batch.items.filter { contentFilter.allows(it.manga) })
+                                    },
+                                ),
+                            )
+                        } else {
+                            state
+                        }
+                    },
+            )
         } finally {
             synchronized(lock) {
                 entry.consumers--

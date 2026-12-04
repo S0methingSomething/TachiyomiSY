@@ -15,6 +15,8 @@ import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
@@ -36,6 +38,9 @@ abstract class SearchViewModel(
     private val networkToLocalManga: NetworkToLocalManga,
     private val getManga: GetManga,
     private val preferences: SourcePreferences,
+    // SY -->
+    private val contentFilter: exh.policy.ContentFilter,
+    // SY <--
 ) : ViewModel() {
 
     val state: StateFlow<State>
@@ -68,6 +73,18 @@ abstract class SearchViewModel(
     }
 
     init {
+        // SY -->
+        viewModelScope.launch {
+            combine(contentFilter.preferences.enabled.changes(), contentFilter.preferences.excludedTags.changes()) { _, _ -> Unit }
+                .drop(1)
+                .collectLatest {
+                    searchJob?.cancel()
+                    state.update { it.copy(items = emptyMap()) }
+                    lastQuery = null
+                    search()
+                }
+        }
+        // SY <--
         viewModelScope.launch {
             preferences.globalSearchFilterState.changes().collectLatest { onlyShowHasResults ->
                 state.update { it.copy(onlyShowHasResults = onlyShowHasResults) }
@@ -171,6 +188,9 @@ abstract class SearchViewModel(
 
                         val titles = page.mangas
                             .map { it.toDomainManga(source.id) }
+                            // SY -->
+                            .let { contentFilter.filter(it) }
+                            // SY <--
                             .distinctBy { it.url }
                             .let { networkToLocalManga(it) }
 

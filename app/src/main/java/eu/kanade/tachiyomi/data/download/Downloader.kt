@@ -90,6 +90,10 @@ class Downloader(
     private val sourceManager: SourceManager,
     private val chapterCache: ChapterCache,
     private val downloadPreferences: DownloadPreferences,
+    // SY -->
+    private val contentFilter: exh.policy.ContentFilter,
+    private val selectChapterPolicy: tachiyomi.domain.chapter.service.SelectChapterPolicy,
+    // SY <--
     private val xml: XML,
     private val getCategories: GetCategories,
     private val getTracks: GetTracks,
@@ -420,6 +424,12 @@ class Downloader(
      * @param pagesStarted completed once every page has a slot.
      */
     private suspend fun downloadChapter(download: Download, slots: Semaphore, pagesStarted: CompletableDeferred<Unit>) {
+        // SY -->
+        if (!contentFilter.allows(download.manga) || selectChapterPolicy.await(listOf(download.chapter)).isEmpty()) {
+            download.status = Download.State.ERROR
+            return
+        }
+        // SY <--
         val mangaDir =
             provider.getMangaDir(/* SY --> */ download.manga.ogTitle /* SY <-- */, download.source).getOrElse { e ->
                 download.status = Download.State.ERROR

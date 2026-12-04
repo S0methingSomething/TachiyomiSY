@@ -47,7 +47,7 @@ class RecommendationRepositoryTest {
 
     @Test
     fun `concurrent consumers and later cache hit share complete batches`() = runTest {
-        val repository = RecommendationRepository(backgroundScope, materialize)
+        val repository = RecommendationRepository(backgroundScope, materialize, disabledContentFilter())
         val gate = CompletableDeferred<Unit>()
         var calls = 0
         val request = RecommendationRequest(seed, provider) { _, _ ->
@@ -69,7 +69,7 @@ class RecommendationRepositoryTest {
 
     @Test
     fun `all network inputs distinguish requests but presentation preferences do not`() = runTest {
-        val repository = RecommendationRepository(backgroundScope, materialize)
+        val repository = RecommendationRepository(backgroundScope, materialize, disabledContentFilter())
         var calls = 0
         val request = RecommendationRequest(seed, provider) { _, _ ->
             calls++
@@ -90,7 +90,7 @@ class RecommendationRepositoryTest {
 
     @Test
     fun `empty refresh replaces old data and a failed refresh is retryable`() = runTest {
-        val repository = RecommendationRepository(backgroundScope, materialize)
+        val repository = RecommendationRepository(backgroundScope, materialize, disabledContentFilter())
         var result = payload
         var fail = false
         var calls = 0
@@ -113,7 +113,7 @@ class RecommendationRepositoryTest {
 
     @Test
     fun `refresh supersedes active generation and rejects late uncancellable completion`() = runTest {
-        val repository = RecommendationRepository(backgroundScope, materialize)
+        val repository = RecommendationRepository(backgroundScope, materialize, disabledContentFilter())
         val oldGate = CompletableDeferred<Unit>()
         var calls = 0
         val request = RecommendationRequest(seed, provider) { _, _ ->
@@ -138,7 +138,7 @@ class RecommendationRepositoryTest {
 
     @Test
     fun `consumer ownership isolates cancellation and navigation grace reuses work`() = runTest {
-        val repository = RecommendationRepository(backgroundScope, materialize)
+        val repository = RecommendationRepository(backgroundScope, materialize, disabledContentFilter())
         var calls = 0
         var stopped = 0
         val request = RecommendationRequest(seed, provider) { _, _ ->
@@ -175,7 +175,7 @@ class RecommendationRepositoryTest {
 
     @Test
     fun `shared provider permits bound suspended loads to five`() = runTest {
-        val repository = RecommendationRepository(backgroundScope, materialize)
+        val repository = RecommendationRepository(backgroundScope, materialize, disabledContentFilter())
         val gate = CompletableDeferred<Unit>()
         var active = 0
         var peak = 0
@@ -202,7 +202,7 @@ class RecommendationRepositoryTest {
 
     @Test
     fun `cache evicts least recently accessed seed after twenty five entries`() = runTest {
-        val repository = RecommendationRepository(backgroundScope, materialize)
+        val repository = RecommendationRepository(backgroundScope, materialize, disabledContentFilter())
         var calls = 0
         val request = RecommendationRequest(seed, provider) { _, _ ->
             calls++

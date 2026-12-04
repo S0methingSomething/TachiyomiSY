@@ -61,7 +61,7 @@ class RecommendationBatchTest {
 
     @Test
     fun `colliding website paths retain associations and same source occurrences aggregate`() = runTest {
-        val repository = RecommendationRepository(backgroundScope, materialize)
+        val repository = RecommendationRepository(backgroundScope, materialize, disabledContentFilter())
         val results = collectRecommendationBatch(
             seeds + seeds.first().copy(id = 3), SearchFlags.INCLUDE_SOURCES, repository,
             requests = { manga ->
@@ -93,7 +93,7 @@ class RecommendationBatchTest {
 
     @Test
     fun `external ranking remains provider local and source tracker flags select only their providers`() = runTest {
-        val repository = RecommendationRepository(backgroundScope, materialize)
+        val repository = RecommendationRepository(backgroundScope, materialize, disabledContentFilter())
         val tracker = native.copy(id = "anilist", associatedSourceId = null, associatedTrackerId = 1)
         val otherTracker = tracker.copy(id = "myanimelist", associatedTrackerId = 2)
         var nativeCalls = 0
@@ -151,7 +151,7 @@ class RecommendationBatchTest {
         )
         collectRecommendationBatch(
             listOf(seeds.first().copy(ogTitle = "Title Words")), SearchFlags.INCLUDE_SOURCES or SearchFlags.INCLUDE_TRACKERS,
-            RecommendationRepository(backgroundScope, materialize), requests = { registry.requests(it, source) },
+            RecommendationRepository(backgroundScope, materialize, disabledContentFilter()), requests = { registry.requests(it, source) },
             filter = { provider, mangas ->
                 provider.id shouldBe "website"
                 mangas
@@ -204,7 +204,7 @@ class RecommendationBatchTest {
 
     @Test
     fun `cancellation closes resources once emits no result and leaves another consumer alive`() = runTest {
-        val repository = RecommendationRepository(backgroundScope, materialize)
+        val repository = RecommendationRepository(backgroundScope, materialize, disabledContentFilter())
         val gate = CompletableDeferred<Unit>()
         var cancelled = 0
         var acquired = 0

@@ -26,6 +26,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.launchIn
 import kotlinx.coroutines.flow.onEach
@@ -70,6 +71,7 @@ open class FeedViewModel(
     val sourcePreferences: SourcePreferences,
     private val getManga: GetManga,
     private val networkToLocalManga: NetworkToLocalManga,
+    private val contentFilter: exh.policy.ContentFilter,
     private val updateManga: UpdateManga,
     private val getFeedSavedSearchGlobal: GetFeedSavedSearchGlobal,
     private val getSavedSearchGlobalFeed: GetSavedSearchGlobalFeed,
@@ -87,6 +89,14 @@ open class FeedViewModel(
 
     // Keeps the feed while it's hidden, but holds back database updates until it's shown again
     val state: StateFlow<State> = mutableState
+        .combine(contentFilter.preferences.enabled.changes()) { state, _ -> state }
+        .combine(contentFilter.preferences.excludedTags.changes()) { state, _ ->
+            state.copy(
+                items = state.items?.map { item ->
+                    item.copy(results = item.results?.let { contentFilter.filter(it) })
+                },
+            )
+        }
         .stateIn(viewModelScope + subscriberGate, subscriberGate.whileSubscribed(5.seconds), State())
 
     private val _events = Channel<Event>(Int.MAX_VALUE)
@@ -278,7 +288,7 @@ open class FeedViewModel(
 
                     val result = withContext(Dispatchers.IO) {
                         itemUI.copy(
-                            results = networkToLocalManga(page.map { it.toDomainManga(itemUI.source!!.id) }),
+                            results = contentFilter.filter(networkToLocalManga(page.map { it.toDomainManga(itemUI.source!!.id) })),
                         )
                     }
 

@@ -13,6 +13,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.WhileSubscribed
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
@@ -24,9 +25,17 @@ import kotlin.time.Duration.Companion.seconds
 @ContributesIntoMap(AppScope::class)
 class DownloadQueueViewModel(
     private val downloadManager: DownloadManager,
+    // SY -->
+    private val contentFilter: exh.policy.ContentFilter,
+    // SY <--
 ) : ViewModel() {
 
     val state: StateFlow<List<DownloadQueueSection>> = downloadManager.queueState
+        // SY -->
+        .combine(contentFilter.preferences.enabled.changes()) { downloads, _ -> downloads }
+        .combine(contentFilter.preferences.excludedTags.changes()) { downloads, _ -> downloads }
+        .map { downloads -> downloads.filter { contentFilter.allows(it.manga) } }
+        // SY <--
         .map { downloads ->
             downloads
                 .groupBy { it.source.id }

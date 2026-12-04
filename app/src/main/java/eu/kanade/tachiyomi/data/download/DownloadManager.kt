@@ -28,6 +28,7 @@ import tachiyomi.core.common.util.system.logcat
 import tachiyomi.domain.category.interactor.GetCategories
 import tachiyomi.domain.chapter.interactor.GetChapter
 import tachiyomi.domain.chapter.model.Chapter
+import tachiyomi.domain.chapter.service.SelectChapterPolicy
 import tachiyomi.domain.download.service.DownloadPreferences
 import tachiyomi.domain.manga.interactor.GetManga
 import tachiyomi.domain.manga.model.Manga
@@ -52,6 +53,10 @@ class DownloadManager(
     private val downloadPreferences: DownloadPreferences,
     private val downloader: Downloader,
     private val pendingDeleter: DownloadPendingDeleter,
+    // SY -->
+    private val selectChapterPolicy: SelectChapterPolicy,
+    private val contentFilter: exh.policy.ContentFilter,
+    // SY <--
 ) {
 
     val queueState
@@ -104,6 +109,10 @@ class DownloadManager(
     suspend fun startDownloadNow(chapterId: Long) {
         // If not in queue try to start a new download
         val toAdd = getQueuedDownloadOrNull(chapterId) ?: downloadFromChapterId(chapterId) ?: return
+        // SY -->
+        if (!contentFilter.allows(toAdd.manga)) return
+        if (selectChapterPolicy.await(listOf(toAdd.chapter)).isEmpty()) return
+        // SY <--
         downloader.updateQueue { queue ->
             val (existing, others) = queue.partition { it.chapter.id == chapterId }
             listOf(existing.firstOrNull() ?: toAdd) + others
@@ -141,7 +150,10 @@ class DownloadManager(
      * @param autoStart whether to start the downloader after enqueing the chapters.
      */
     suspend fun downloadChapters(manga: Manga, chapters: List<Chapter>, autoStart: Boolean = true) {
-        if (downloader.queueChapters(manga, chapters, autoStart)) {
+        // SY -->
+        if (!contentFilter.allows(manga)) return
+        // SY <--
+        if (downloader.queueChapters(manga, /* SY --> */ selectChapterPolicy.await(chapters) /* SY <-- */, autoStart)) {
             startDownloads()
         }
     }
@@ -153,9 +165,14 @@ class DownloadManager(
      */
     suspend fun addDownloadsToStartOfQueue(downloads: List<Download>) {
         if (downloads.isEmpty()) return
+        // SY -->
+        val allowedIds = selectChapterPolicy.await(downloads.map { it.chapter }).mapTo(HashSet()) { it.id }
+        val allowedDownloads = downloads.filter { it.chapter.id in allowedIds && contentFilter.allows(it.manga) }
+        if (allowedDownloads.isEmpty()) return
+        // SY <--
         downloader.updateQueue { queue ->
-            val chapterIds = downloads.mapTo(HashSet()) { it.chapter.id }
-            downloads + queue.filter { it.chapter.id !in chapterIds }
+            val chapterIds = /* SY --> */ allowedDownloads /* SY <-- */.mapTo(HashSet()) { it.chapter.id }
+            /* SY --> */ allowedDownloads /* SY <-- */ + queue.filter { it.chapter.id !in chapterIds }
         }
         startDownloads()
     }

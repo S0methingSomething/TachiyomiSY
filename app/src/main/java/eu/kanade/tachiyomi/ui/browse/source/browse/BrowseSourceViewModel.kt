@@ -47,6 +47,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.WhileSubscribed
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.filter
@@ -113,6 +114,7 @@ import eu.kanade.tachiyomi.source.model.Filter as SourceModelFilter
     private val deleteSavedSearchById: DeleteSavedSearchById,
     private val insertSavedSearch: InsertSavedSearch,
     private val getExhSavedSearch: GetExhSavedSearch,
+    private val contentFilter: exh.policy.ContentFilter,
     // SY <--
     @AppCoroutineScope private val appScope: CoroutineScope,
 ) : ViewModel() {
@@ -208,13 +210,17 @@ import eu.kanade.tachiyomi.source.model.Filter as SourceModelFilter
         .filter { (source, _) -> source != null }
         .map { (_, listing) -> listing }
         .distinctUntilChanged()
+        // SY -->
+        .combine(contentFilter.preferences.enabled.changes()) { listing, _ -> listing }
+        .combine(contentFilter.preferences.excludedTags.changes()) { listing, _ -> listing }
+        // SY <--
         .map { listing ->
             Pager(PagingConfig(pageSize = 25)) {
                 // SY -->
                 createSourcePagingSource(listing.query ?: "", listing.filters)
                 // SY <--
             }.flow.map { pagingData ->
-                pagingData.map { /* SY --> */(manga, metadata)/* SY <-- */ ->
+                pagingData/* SY --> */.filter { contentFilter.allows(it.first) } /* SY <-- */.map { /* SY --> */(manga, metadata)/* SY <-- */ ->
                     getManga.subscribe(manga.url, manga.source)
                         .map { it ?: manga }
                         // SY -->

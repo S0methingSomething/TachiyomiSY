@@ -18,7 +18,7 @@ import tachiyomi.i18n.sy.SYMR
 class RecommendationPagingTest {
     @Test
     fun `fresh paging adapters share snapshots retain metadata and continue pages`() = runTest {
-        val repository = RecommendationRepository(backgroundScope, mockk())
+        val repository = RecommendationRepository(backgroundScope, mockk(), disabledContentFilter())
         var calls = 0
         val metadata = RankedSearchMetadata().apply { rank = 4 }
         val request = RecommendationRequest(

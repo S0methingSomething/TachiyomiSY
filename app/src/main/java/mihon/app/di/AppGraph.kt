@@ -140,6 +140,7 @@ interface AppGraph : ViewModelGraph {
     val recommendationPreferences: RecommendationPreferences
     val recommendationRepository: exh.recs.RecommendationRepository
     val recommendationProviderRegistry: exh.recs.RecommendationProviderRegistry
+    val contentFilter: exh.policy.ContentFilter
     val ehConfigurator: EHConfigurator
     val getAllManga: GetAllManga
     val getChaptersByMangaId: GetChaptersByMangaId

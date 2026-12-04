@@ -57,6 +57,9 @@ import eu.kanade.tachiyomi.ui.webview.WebViewScreen
 import exh.debug.SettingsDebugScreen
 import exh.md.follows.MangaDexFollowsScreen
 import exh.pagepreview.PagePreviewScreen
+import exh.policy.ChapterPolicyRoute
+import exh.policy.ChapterPolicyScreen
+import exh.policy.ContentFilterGate
 import exh.recs.BrowseRecommendsRoute
 import exh.recs.BrowseRecommendsScreen
 import exh.recs.RecommendsRoute
@@ -91,7 +94,13 @@ fun EntryProviderScope<NavKey>.appEntries() {
     }
     entry<MangaRoute> { route ->
         LocalAssistContentManager.current.Provide(route) {
-            MangaScreen(route.mangaId, route.fromSource, /* SY --> */ route.smartSearchConfig /* SY <-- */)
+            // SY -->
+            ContentFilterGate(route.mangaId) {
+                // SY <--
+                MangaScreen(route.mangaId, route.fromSource, /* SY --> */ route.smartSearchConfig /* SY <-- */)
+                // SY -->
+            }
+            // SY <--
         }
     }
     entry<TrackInfoDialogRoute>(metadata = OverlaySheetScene.overlaySheet()) { route ->
@@ -276,6 +285,9 @@ fun EntryProviderScope<NavKey>.appEntries() {
     }
     entry<RecommendationSettingsRoute> {
         RecommendationSettingsScreen()
+    }
+    entry<ChapterPolicyRoute> {
+        ChapterPolicyScreen()
     }
     entry<BrowseRecommendsRoute> { route ->
         BrowseRecommendsScreen(route.args, route.isExternalSource)

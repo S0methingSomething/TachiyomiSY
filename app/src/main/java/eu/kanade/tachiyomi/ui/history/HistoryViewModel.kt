@@ -63,6 +63,9 @@ class HistoryViewModel(
     private val getCategories: GetCategories,
     private val getDuplicateLibraryManga: GetDuplicateLibraryManga,
     private val getHistory: GetHistory,
+    // SY -->
+    private val contentFilter: exh.policy.ContentFilter,
+    // SY <--
     private val getManga: GetManga,
     private val getNextChapters: GetNextChapters,
     private val libraryPreferences: LibraryPreferences,
@@ -87,6 +90,11 @@ class HistoryViewModel(
         .flatMapLatest { query ->
             getHistory.subscribe(query ?: "")
                 .distinctUntilChanged()
+                // SY -->
+                .combine(contentFilter.preferences.enabled.changes()) { history, _ -> history }
+                .combine(contentFilter.preferences.excludedTags.changes()) { history, _ -> history }
+                .map { history -> history.filter { contentFilter.allowsId(it.mangaId) } }
+                // SY <--
                 .catch { error ->
                     logcat(LogPriority.ERROR, error)
                     _events.send(Event.InternalError)

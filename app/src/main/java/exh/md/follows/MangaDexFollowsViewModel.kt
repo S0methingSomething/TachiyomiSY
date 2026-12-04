@@ -64,7 +64,9 @@ class MangaDexFollowsViewModel(
     insertSavedSearch: InsertSavedSearch,
     getExhSavedSearch: GetExhSavedSearch,
     @AppCoroutineScope appScope: CoroutineScope,
+    contentFilter: exh.policy.ContentFilter,
 ) : BrowseSourceViewModel(
+    contentFilter = contentFilter,
     sourceId = sourceId,
     listingQuery = null,
     sourceManager = sourceManager,

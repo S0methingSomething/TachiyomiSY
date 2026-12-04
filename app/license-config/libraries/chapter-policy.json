@@ -1,0 +1,11 @@
+{
+  "uniqueId": "sy:chapter-policy",
+  "artifactVersion": "ad6442719a971fb66132b69d5626951aa36acd87",
+  "name": "SelExpr and ChapterPolicy",
+  "description": "Chapter policy engine adapted for TachiyomiSY.",
+  "website": "https://github.com/S0methingSomething/extensions-source",
+  "developers": [
+    { "name": "extensions-source contributors" }
+  ],
+  "licenses": ["Apache-2.0"]
+}

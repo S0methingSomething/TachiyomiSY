@@ -1,0 +1,11 @@
+{
+  "uniqueId": "sy:mangadot-support",
+  "artifactVersion": "5582de79d8aefcc287371fe28ab455d0dd93e54c",
+  "name": "MangaDot source integration",
+  "description": "MangaDot request and metadata handling adapted for TachiyomiSY.",
+  "website": "https://github.com/keiyoushi/extensions-source",
+  "developers": [
+    { "name": "extensions-source contributors" }
+  ],
+  "licenses": ["Apache-2.0"]
+}

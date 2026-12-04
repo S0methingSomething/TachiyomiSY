@@ -72,7 +72,9 @@ class BrowseRecommendsViewModel(
     insertSavedSearch: InsertSavedSearch,
     getExhSavedSearch: GetExhSavedSearch,
     @AppCoroutineScope appScope: CoroutineScope,
+    contentFilter: exh.policy.ContentFilter,
 ) : BrowseSourceViewModel(
+    contentFilter = contentFilter,
     sourceId = when (args) {
         is BrowseRecommendsArgs.SingleSourceManga -> args.sourceId
         is BrowseRecommendsArgs.MergedSourceMangas -> args.results.recAssociatedSourceId ?: -1

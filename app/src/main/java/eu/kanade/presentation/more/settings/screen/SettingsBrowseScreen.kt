@@ -11,6 +11,7 @@ import androidx.fragment.app.FragmentActivity
 import eu.kanade.core.preference.asState
 import eu.kanade.presentation.more.settings.Preference
 import eu.kanade.tachiyomi.util.system.AuthenticatorUtil.authenticate
+import exh.policy.ChapterPolicyRoute
 import exh.recs.settings.RecommendationSettingsRoute
 import kotlinx.serialization.Serializable
 import mihon.app.di.appGraph
@@ -83,6 +84,10 @@ data object SettingsBrowseScreen : SearchableSettings {
                         onClick = {
                             navigator.push(RecommendationSettingsRoute)
                         },
+                    ),
+                    Preference.PreferenceItem.TextPreference(
+                        title = stringResource(SYMR.strings.chapter_policy),
+                        onClick = { navigator.push(ChapterPolicyRoute) },
                     ),
                 ),
             ),

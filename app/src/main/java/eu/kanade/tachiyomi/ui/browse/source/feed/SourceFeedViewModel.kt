@@ -33,6 +33,7 @@ import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.launchIn
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.stateIn
@@ -73,6 +74,7 @@ open class SourceFeedViewModel(
     private val sourceManager: SourceManager,
     private val getManga: GetManga,
     private val networkToLocalManga: NetworkToLocalManga,
+    private val contentFilter: exh.policy.ContentFilter,
     private val updateManga: UpdateManga,
     private val getFeedSavedSearchBySourceId: GetFeedSavedSearchBySourceId,
     private val getSavedSearchBySourceIdFeed: GetSavedSearchBySourceIdFeed,
@@ -90,6 +92,14 @@ open class SourceFeedViewModel(
 
     // Keeps the source feed while it's hidden, but holds back database updates until it's shown again
     val state: StateFlow<State> = mutableState
+        .combine(contentFilter.preferences.enabled.changes()) { state, _ -> state }
+        .combine(contentFilter.preferences.excludedTags.changes()) { state, _ ->
+            state.copy(
+                items = state.items.map { item ->
+                    item.withResults(item.results?.let { contentFilter.filter(it) })
+                },
+            )
+        }
         .stateIn(viewModelScope + subscriberGate, subscriberGate.whileSubscribed(5.seconds), State())
 
     @AssistedFactory
@@ -211,7 +221,7 @@ open class SourceFeedViewModel(
                     }
 
                     val titles = withContext(Dispatchers.IO) {
-                        networkToLocalManga(page.map { it.toDomainManga(source.id) })
+                        contentFilter.filter(networkToLocalManga(page.map { it.toDomainManga(source.id) }))
                     }
 
                     mutableState.update { state ->

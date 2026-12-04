@@ -12,6 +12,7 @@ import eu.kanade.tachiyomi.source.online.all.EHentai
 import eu.kanade.tachiyomi.source.online.all.Hitomi
 import eu.kanade.tachiyomi.source.online.all.Lanraragi
 import eu.kanade.tachiyomi.source.online.all.MangaDex
+import eu.kanade.tachiyomi.source.online.all.MangaDot
 import eu.kanade.tachiyomi.source.online.all.MergedSource
 import eu.kanade.tachiyomi.source.online.all.NHentai
 import eu.kanade.tachiyomi.source.online.all.Pururin
@@ -71,6 +72,7 @@ class AndroidSourceManager(
     private val nineHentaiFactory: NineHentai.Factory,
     private val exhPreferences: ExhPreferences,
     private val sourcePreferences: SourcePreferences,
+    private val chapterPolicyPreferences: tachiyomi.domain.chapter.service.ChapterPolicyPreferences,
     // SY <--
 ) : SourceManager {
 
@@ -131,15 +133,7 @@ class AndroidSourceManager(
     private fun Source.toInternalSource(): Source? {
         // SY -->
         val sourceQName = this::class.qualifiedName
-        val delegate = DELEGATED_SOURCES.firstOrNull { delegated ->
-            id in delegated.sourceIds ||
-                (
-                    sourceQName != null && (
-                        sourceQName == delegated.originalSourceQualifiedClassName ||
-                            (delegated.factory && sourceQName.startsWith(delegated.originalSourceQualifiedClassName))
-                        )
-                    )
-        }
+        val delegate = DELEGATED_SOURCES.firstOrNull { it.matches(this) }
         val newSource = if (this is HttpSource && delegate != null) {
             xLogD("Delegating source: %s -> %s!", sourceQName, delegate.newSourceClass.qualifiedName)
             val enhancedSource = EnhancedHttpSource(
@@ -178,6 +172,7 @@ class AndroidSourceManager(
     private fun createDelegatedSource(kClass: KClass<*>, delegate: HttpSource): DelegatedHttpSource = when (kClass) {
         Pururin::class -> pururinFactory.create(delegate)
         MangaDex::class -> mangaDexFactory.create(delegate)
+        MangaDot::class -> MangaDot(delegate, chapterPolicyPreferences)
         EightMuses::class -> eightMusesFactory.create(delegate)
         NHentai::class -> nHentaiFactory.create(delegate)
         Hitomi::class -> hitomiFactory.create(delegate)
@@ -257,6 +252,13 @@ class AndroidSourceManager(
         private const val fillInSourceId = Long.MAX_VALUE
         val DELEGATED_SOURCES = listOf(
             DelegatedSource(
+                "MangaDot",
+                MangaDot.SOURCE_IDS,
+                "eu.kanade.tachiyomi.extension.all.mangadotnet.MangaDot",
+                MangaDot::class,
+                true,
+            ),
+            DelegatedSource(
                 "Pururin",
                 fillInSourceId,
                 "eu.kanade.tachiyomi.extension.all.pururin.Pururin",
@@ -318,6 +320,17 @@ class AndroidSourceManager(
             val newSourceClass: KClass<out DelegatedHttpSource>,
             val factory: Boolean = false,
         ) {
+            fun matches(source: Source): Boolean {
+                if (source.id in sourceIds) return true
+                // Generated language sources can live outside their base source's package.
+                return generateSequence(source.javaClass as Class<*>?) { it.superclass }
+                    .takeWhile { factory || it == source.javaClass }
+                    .any {
+                        it.name == originalSourceQualifiedClassName ||
+                            (factory && it.name.startsWith(originalSourceQualifiedClassName))
+                    }
+            }
+
             constructor(
                 sourceName: String,
                 sourceId: Long,

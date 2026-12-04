@@ -129,6 +129,8 @@ import tachiyomi.domain.chapter.interactor.UpdateChapter
 import tachiyomi.domain.chapter.model.Chapter
 import tachiyomi.domain.chapter.model.ChapterUpdate
 import tachiyomi.domain.chapter.model.NoChaptersException
+import tachiyomi.domain.chapter.service.ChapterPolicyPreferences
+import tachiyomi.domain.chapter.service.SelectChapterPolicy
 import tachiyomi.domain.chapter.service.calculateChapterGap
 import tachiyomi.domain.chapter.service.getChapterSort
 import tachiyomi.domain.chapter.service.missingChaptersCount
@@ -177,6 +179,10 @@ class MangaViewModel(
     private val downloadManager: DownloadManager,
     private val downloadCache: DownloadCache,
     private val getMangaAndChapters: GetMangaWithChapters,
+    // SY -->
+    private val chapterPolicyPreferences: ChapterPolicyPreferences,
+    private val selectChapterPolicy: SelectChapterPolicy,
+    // SY <--
     // SY -->
     private val sourceManager: SourceManager,
     private val getManga: GetManga,
@@ -364,7 +370,10 @@ class MangaViewModel(
                     manga to chapters
                 }
             }
-            .onEach { (manga, chapters) -> redirectToAcceptedRoot(manga, chapters) },
+            .onEach { (manga, chapters) -> redirectToAcceptedRoot(manga, chapters) }
+            .combine(chapterPolicyPreferences.mangaDotRules.changes()) { (manga, chapters), _ ->
+                manga to selectChapterPolicy.await(chapters)
+            },
         // SY <--
         downloadCache.changes.pausedWhileUnsubscribed(),
         downloadManager.queueState.pausedWhileUnsubscribed(),

@@ -126,6 +126,9 @@ import kotlin.time.Duration.Companion.seconds
 class LibraryViewModel(
     @AppCoroutineScope private val appScope: CoroutineScope,
     private val getLibraryManga: GetLibraryManga,
+    // SY -->
+    private val contentFilter: exh.policy.ContentFilter,
+    // SY <--
     private val getCategories: GetCategories,
     private val getTracksPerManga: GetTracksPerManga,
     private val getNextChapters: GetNextChapters,
@@ -227,7 +230,11 @@ class LibraryViewModel(
     private val library = combine(
         searchQuery.debounce(0.25.seconds),
         getCategories.subscribe(),
-        getFavoritesFlow(),
+        getFavoritesFlow()
+            // SY -->
+            .combine(contentFilter.preferences.enabled.changes()) { favorites, _ -> favorites }
+            .combine(contentFilter.preferences.excludedTags.changes()) { favorites, _ -> favorites },
+        // SY <--
         combine(tracks, getTrackingFiltersFlow(), ::Pair),
         // SY -->
         combine(getLibraryItemPreferencesFlow(), libraryPrefs, ::Pair),
@@ -238,6 +245,7 @@ class LibraryViewModel(
         val showSystemCategory = favorites.any { it.libraryManga.categories.contains(0) }
         val filteredFavorites = favorites
             .applyFilters(tracksMap, trackingFilters, itemPreferences)
+            .filter { contentFilter.allows(it.libraryManga.manga) }
             .let { libraryItems ->
                 if (searchQuery.isNullOrEmpty()) {
                     libraryItems

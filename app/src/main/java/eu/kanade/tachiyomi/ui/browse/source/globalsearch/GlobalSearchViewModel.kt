@@ -24,6 +24,9 @@ class GlobalSearchViewModel(
     networkToLocalManga: NetworkToLocalManga,
     getManga: GetManga,
     preferences: SourcePreferences,
+    // SY -->
+    contentFilter: exh.policy.ContentFilter,
+    // SY <--
 ) : SearchViewModel(
     initialState = State(searchQuery = initialQuery),
     sourcePreferences = sourcePreferences,
@@ -32,6 +35,9 @@ class GlobalSearchViewModel(
     networkToLocalManga = networkToLocalManga,
     getManga = getManga,
     preferences = preferences,
+    // SY -->
+    contentFilter = contentFilter,
+    // SY <--
 ) {
 
     @AssistedFactory

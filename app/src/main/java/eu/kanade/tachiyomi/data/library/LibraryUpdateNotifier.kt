@@ -46,6 +46,9 @@ import mihon.icons.materialsymbols.R as MaterialSymbolsR
 class LibraryUpdateNotifier(
     private val context: Context,
     private val securityPreferences: SecurityPreferences,
+    // SY -->
+    private val contentFilterPreferences: tachiyomi.domain.manga.service.ContentFilterPreferences,
+    // SY <--
     private val sourceManager: SourceManager,
 ) {
 
@@ -112,7 +115,7 @@ class LibraryUpdateNotifier(
                 ),
             )
 
-        if (!securityPreferences.hideNotificationContent.get()) {
+        if (!securityPreferences.hideNotificationContent.get() /* SY --> */ && !contentFilterPreferences.enabled.get() /* SY <-- */) {
             val updatingText = manga.joinToString("\n") { it.title.chop(40) }
             progressNotificationBuilder.setStyle(NotificationCompat.BigTextStyle().bigText(updatingText))
         }
@@ -187,7 +190,7 @@ class LibraryUpdateNotifier(
             Notifications.CHANNEL_NEW_CHAPTERS,
         ) {
             setContentTitle(context.stringResource(MR.strings.notification_new_chapters))
-            if (updates.size == 1 && !securityPreferences.hideNotificationContent.get()) {
+            if (updates.size == 1 && !securityPreferences.hideNotificationContent.get() /* SY --> */ && !contentFilterPreferences.enabled.get() /* SY <-- */) {
                 setContentText(updates.first().first.title.chop(NOTIF_TITLE_MAX_LEN))
             } else {
                 setContentText(
@@ -198,7 +201,7 @@ class LibraryUpdateNotifier(
                     ),
                 )
 
-                if (!securityPreferences.hideNotificationContent.get()) {
+                if (!securityPreferences.hideNotificationContent.get() /* SY --> */ && !contentFilterPreferences.enabled.get() /* SY <-- */) {
                     setStyle(
                         NotificationCompat.BigTextStyle().bigText(
                             updates.joinToString("\n") {
@@ -222,7 +225,7 @@ class LibraryUpdateNotifier(
         }
 
         // Per-manga notification
-        if (!securityPreferences.hideNotificationContent.get()) {
+        if (!securityPreferences.hideNotificationContent.get() /* SY --> */ && !contentFilterPreferences.enabled.get() /* SY <-- */) {
             context.notify(
                 updates.map { (manga, chapters) ->
                     NotificationManagerCompat.NotificationWithIdAndTag(

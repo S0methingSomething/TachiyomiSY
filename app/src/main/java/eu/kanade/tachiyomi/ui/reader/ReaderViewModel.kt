@@ -109,6 +109,7 @@ import tachiyomi.domain.chapter.interactor.GetMergedChaptersByMangaId
 import tachiyomi.domain.chapter.interactor.UpdateChapter
 import tachiyomi.domain.chapter.model.Chapter
 import tachiyomi.domain.chapter.model.ChapterUpdate
+import tachiyomi.domain.chapter.service.SelectChapterPolicy
 import tachiyomi.domain.chapter.service.getChapterSort
 import tachiyomi.domain.download.service.DownloadPreferences
 import tachiyomi.domain.history.interactor.GetNextChapters
@@ -145,6 +146,10 @@ class ReaderViewModel(
     private val trackChapter: TrackChapter,
     private val getManga: GetManga,
     private val getChaptersByMangaId: GetChaptersByMangaId,
+    // SY -->
+    private val selectChapterPolicy: SelectChapterPolicy,
+    private val contentFilter: exh.policy.ContentFilter,
+    // SY <--
     private val getNextChapters: GetNextChapters,
     private val upsertHistory: UpsertHistory,
     private val updateChapter: UpdateChapter,
@@ -310,9 +315,14 @@ class ReaderViewModel(
         val selectedChapter = chapters.find { it.id == chapterId }
             ?: error("Requested chapter of id $chapterId not found in chapter list")
 
+        // SY -->
+        val policyChapters = selectChapterPolicy.await(chapters).let { selected ->
+            if (selected.any { it.id == chapterId }) selected else selected + selectedChapter
+        }
+        // SY <--
         val chaptersForReader = when {
             (readerPreferences.skipRead.get() || readerPreferences.skipFiltered.get()) -> {
-                val filteredChapters = chapters.filterNot {
+                val filteredChapters = /* SY --> */ policyChapters /* SY <-- */.filterNot {
                     when {
                         readerPreferences.skipRead.get() && it.read -> true
                         readerPreferences.skipFiltered.get() -> {
@@ -341,7 +351,7 @@ class ReaderViewModel(
                     filteredChapters + listOf(selectedChapter)
                 }
             }
-            else -> chapters
+            else -> /* SY --> */ policyChapters /* SY <-- */
         }
 
         return chaptersForReader
@@ -418,6 +428,9 @@ class ReaderViewModel(
         withContext(Dispatchers.IO) {
             try {
                 val manga = getManga.await(mangaId) ?: error("Requested manga of id $mangaId not found")
+                // SY -->
+                check(contentFilter.allows(manga)) { "This title is hidden by the content filter" }
+                // SY <--
                 val source = sourceManager.getOrStub(manga.source)
                 incognitoMode = getIncognitoState.await(manga.source)
                 // SY -->

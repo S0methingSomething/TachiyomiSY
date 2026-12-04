@@ -27,7 +27,13 @@ class MigrateSearchViewModel(
     getManga: GetManga,
     preferences: SourcePreferences,
     private val sourceManager: SourceManager,
+    // SY -->
+    contentFilter: exh.policy.ContentFilter,
+    // SY <--
 ) : SearchViewModel(
+    // SY -->
+    contentFilter = contentFilter,
+    // SY <--
     sourcePreferences = sourcePreferences,
     sourceManager = sourceManager,
     extensionManager = extensionManager,

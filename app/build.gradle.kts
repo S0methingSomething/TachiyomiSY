@@ -22,6 +22,14 @@ plugins {
     id("com.github.ben-manes.versions")
 }
 
+// SY -->
+aboutLibraries {
+    collect {
+        configPath = file("license-config")
+    }
+}
+// SY <--
+
 if (gradle.startParameter.taskRequests.toString().contains("Release")) {
     pluginManager.apply {
         apply(libs.plugins.google.services.get().pluginId)

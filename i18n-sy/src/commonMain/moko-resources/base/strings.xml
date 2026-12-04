@@ -726,4 +726,15 @@ When this option is disabled, the gestures still work the same way, but those in
     <string name="rec_search_by_title_words">Search by title words</string>
     <string name="rec_search_by_title_words_example">e.g. \"chainsaw\", \"denji\" — more results, more searches</string>
     <string name="rec_section_navigation">Navigation</string>
+    <string name="chapter_policy">MangaDot chapter policy</string>
+    <string name="chapter_policy_help">Paste and save SEL rules, then refresh MangaDot titles with source enhancements enabled to collect metadata and all alternatives, including volumes. Blank rules disable selection and show all collected alternatives. Policies change displayed and downloaded chapters, not stored history. Unknown metadata stays unknown.</string>
+    <string name="chapter_policy_save">Validate and save</string>
+    <string name="chapter_policy_preview">Preview a stored MangaDot title; tap a chapter for its rule breakdown.</string>
+    <string name="content_filter">Metadata content filter</string>
+    <string name="content_filter_help">Only MangaDot titles with complete metadata and a Safe rating can pass. Unsupported sources, external results, missing metadata, and failed requests are hidden. Separate excluded tags with commas. Source labels can be wrong; this is not a parental lock or a guarantee about image content.</string>
+    <string name="content_filter_tags">Excluded genres and tags</string>
+    <string name="content_filter_checking">Checking content metadata…</string>
+    <string name="content_filter_hidden">This title is hidden by the content filter.</string>
+    <string name="content_filter_back">Back</string>
+    <string name="chapter_policy_source_unavailable">MangaDot enhancements are not active. Install and trust the MangaDot extension, and enable source enhancements in Settings → Advanced. Saving checks rules, but applying them needs an enhanced chapter refresh. The metadata filter hides unsupported sources.</string>
 </resources>

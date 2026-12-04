@@ -32,11 +32,20 @@ IMPORTANT: When applicable, prefer using android-studio-index MCP tools for code
 
 ## Verification
 
+Default workflow: make the requested change with the smallest practical diff, build the debug APK,
+upload it to GoFile, and give the user the download link for manual device testing. Do not create
+formal plans, delivery contracts, extra architectural layers, or lengthy verification reports unless
+asked. Keep status updates brief.
+
+For APK handoffs, build only ARM64, not universal or other ABIs:
+`./gradlew :app:assembleDebug --init-script .agents/arm64-only.gradle`.
+
 Run `./gradlew check` before committing and fix what fails; never skip or disable a check. If you can't run it,
 stop and tell the user.
 
-A change to behaviour or UI isn't done when it compiles. Run it on a device or emulator through every path it
-touches, edge cases included. Report what you ran, what you saw and what you couldn't check.
+A change to behaviour or UI isn't verified merely because it compiles. The user performs device testing
+from the shared APK unless they ask the agent to do it. Hand off the build without waiting for an attached
+device, and distinguish build success from device-test results.
 
 - The formatter is the CI gate: `./gradlew spotlessCheck` (auto-fix with `./gradlew spotlessApply`). Run it before committing.
 - CI on a PR runs `./gradlew spotlessCheck assembleDebug`.

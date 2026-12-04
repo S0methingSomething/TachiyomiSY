@@ -1,0 +1,11 @@
+gradle.beforeProject { project ->
+    project.plugins.withId("com.android.application") {
+        project.extensions.getByName("androidComponents").finalizeDsl { android ->
+            android.splits.abi {
+                reset()
+                include("arm64-v8a")
+                universalApk = false
+            }
+        }
+    }
+}

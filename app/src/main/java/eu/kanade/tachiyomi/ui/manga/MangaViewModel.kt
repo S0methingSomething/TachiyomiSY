@@ -317,7 +317,8 @@ class MangaViewModel(
                 }
             }
         }.flowOn(Dispatchers.IO)
-            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(0, 0), RecommendationPreviewState.Empty)
+            // Keep the preview height stable when restoring the details screen's scroll position.
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(), RecommendationPreviewState.Empty)
     }
 
     // Edited info isn't stored in the database, so each edit bumps this to show it
